@@ -1,4 +1,5 @@
-package main
+// Package config загружает конфигурацию приложения из переменных окружения.
+package config
 
 import (
 	"log/slog"
@@ -6,21 +7,23 @@ import (
 	"time"
 )
 
-// config — конфигурация приложения из переменных окружения.
-// Секреты и DSN приходят только из окружения, в код и логи не попадают.
-type config struct {
+// Config — конфигурация приложения. Секреты и DSN приходят только из окружения.
+type Config struct {
 	Addr            string        // адрес HTTP-сервера, APP_ADDR
 	DatabaseURL     string        // DSN PostgreSQL, DATABASE_URL (пусто — без БД)
 	DBDriver        string        // имя зарегистрированного драйвера, DB_DRIVER
 	ShutdownTimeout time.Duration // таймаут graceful shutdown
+	LogLevel        slog.Level    // уровень логирования, LOG_LEVEL
 }
 
-func loadConfig() config {
-	return config{
+// Load читает конфигурацию из окружения, подставляя значения по умолчанию.
+func Load() Config {
+	return Config{
 		Addr:            env("APP_ADDR", ":8080"),
 		DatabaseURL:     env("DATABASE_URL", ""),
 		DBDriver:        env("DB_DRIVER", "pgx"),
 		ShutdownTimeout: 10 * time.Second,
+		LogLevel:        logLevel(env("LOG_LEVEL", "info")),
 	}
 }
 
@@ -31,8 +34,8 @@ func env(key, def string) string {
 	return def
 }
 
-func logLevel() slog.Level {
-	switch os.Getenv("LOG_LEVEL") {
+func logLevel(s string) slog.Level {
+	switch s {
 	case "debug":
 		return slog.LevelDebug
 	case "warn":
