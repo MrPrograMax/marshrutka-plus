@@ -7,6 +7,7 @@
 ## Стек и принципы
 
 - Go, stdlib-first, минимум зависимостей. PostgreSQL. Монолит.
+- Доступ к БД: `database/sql` + драйвер `jackc/pgx/v5`; сборка запросов — `Masterminds/squirrel` (не ORM). Миграции — `goose` как dev-инструмент (`make tools`), не go-tool в go.mod. Детали — решение №13.
 - Фронт: серверные шаблоны + HTMX. Форма брони — обычное веб-приложение, монтируемое в MAX как мини-апп.
 - Инфра: один VPS, docker compose (Caddy + app + PostgreSQL), деплой GitHub Actions по ssh. Без Kubernetes.
 - Только публичные API по ключам: DaData (подсказки адресов), Яндекс Расписания (статусы рейсов), сервис робозвонков + SMS-шлюз, платформа MAX.
@@ -14,7 +15,9 @@
 
 ## Команды
 
-- `make build` / `make test` / `make lint` — завести в первой задаче и поддерживать.
+- `make build` / `make test` / `make lint` — завести в первой задаче и поддерживать. `make help` — список целей.
+- `make tools` — поставить dev-инструменты (goose) в GOPATH.
+- `make migrate-up` / `make migrate-status` / `make migrate-create name=<имя>` — миграции БД (goose); строка подключения берётся из `DATABASE_URL`.
 - `docker compose up -d` — локальное окружение (app + PostgreSQL).
 
 ## Правила работы

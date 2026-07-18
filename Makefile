@@ -1,6 +1,29 @@
 BIN := bin/app
 
-.PHONY: build run test vet lint fmt tidy docker-up docker-down clean
+# Каталог для dev-инструментов. Инструменты ставятся сюда через `make tools`
+# и НЕ попадают в go.mod (иначе в модуль приезжают лишние зависимости).
+GOBIN := $(shell go env GOBIN)
+ifeq ($(GOBIN),)
+GOBIN := $(shell go env GOPATH)/bin
+endif
+
+GOOSE         := $(GOBIN)/goose
+GOOSE_VERSION := v3.27.2
+
+# Параметры миграций (goose). DATABASE_URL берётся из окружения (или .env).
+GOOSE_DRIVER        ?= postgres
+GOOSE_DBSTRING      ?= $(DATABASE_URL)
+GOOSE_MIGRATION_DIR ?= migrations
+export GOOSE_DRIVER
+export GOOSE_DBSTRING
+
+.PHONY: help build run test vet lint fmt tidy tools \
+        migrate-up migrate-down migrate-status migrate-create migrate-reset guard-db \
+        docker-up docker-down clean
+
+## help: показать список целей
+help:
+	@grep -E '^## ' $(MAKEFILE_LIST) | sed 's/## /  /'
 
 ## build: собрать бинарь в bin/app
 build:
@@ -22,7 +45,7 @@ vet:
 fmt:
 	gofmt -w .
 
-## lint: проверка форматирования + go vet (stdlib-only, без внешних линтеров)
+## lint: проверка форматирования + go vet (без внешних линтеров)
 lint:
 	@unformatted=$$(gofmt -l .); \
 	if [ -n "$$unformatted" ]; then \
@@ -33,6 +56,36 @@ lint:
 ## tidy: привести go.mod/go.sum в порядок
 tidy:
 	go mod tidy
+
+## tools: установить dev-инструменты (goose) в $(GOBIN)
+tools: $(GOOSE)
+
+$(GOOSE):
+	go install github.com/pressly/goose/v3/cmd/goose@$(GOOSE_VERSION)
+
+## migrate-up: применить все миграции
+migrate-up: $(GOOSE) guard-db
+	$(GOOSE) -dir $(GOOSE_MIGRATION_DIR) up
+
+## migrate-down: откатить последнюю миграцию
+migrate-down: $(GOOSE) guard-db
+	$(GOOSE) -dir $(GOOSE_MIGRATION_DIR) down
+
+## migrate-status: показать статус миграций
+migrate-status: $(GOOSE) guard-db
+	$(GOOSE) -dir $(GOOSE_MIGRATION_DIR) status
+
+## migrate-reset: откатить все миграции
+migrate-reset: $(GOOSE) guard-db
+	$(GOOSE) -dir $(GOOSE_MIGRATION_DIR) reset
+
+## migrate-create: создать миграцию — make migrate-create name=<имя>
+migrate-create: $(GOOSE)
+	@test -n "$(name)" || { echo "usage: make migrate-create name=<имя>"; exit 1; }
+	$(GOOSE) -dir $(GOOSE_MIGRATION_DIR) create $(name) sql
+
+guard-db:
+	@test -n "$(GOOSE_DBSTRING)" || { echo "DATABASE_URL не задан — он нужен для миграций"; exit 1; }
 
 ## docker-up: поднять локальное окружение (app + PostgreSQL)
 docker-up:
