@@ -30,8 +30,7 @@ func main() {
 func run() error {
 	cfg := loadConfig()
 
-	// БД подключается только когда задан DATABASE_URL и зарегистрирован драйвер.
-	// Пока драйвер не добавлен, оставляем db == nil и поднимаем HTTP без БД.
+	// db == nil, пока не задан DATABASE_URL и не подключён драйвер PostgreSQL.
 	var db *sql.DB
 	if cfg.DatabaseURL != "" {
 		var err error
