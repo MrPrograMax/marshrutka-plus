@@ -1,0 +1,98 @@
+// Package models содержит доменные типы marshrutka-plus.
+//
+// Статусы заявок и их переходы — зона построчного ревью (см. CLAUDE.md):
+// менять конечный автомат статусов только осознанно.
+package models
+
+import "time"
+
+// Region — район высадки. Задаёт порядок развозки по трассе от Алыкеля:
+// Кайеркан → Центр → Талнах.
+type Region string
+
+const (
+	RegionKayerkan Region = "kayerkan"
+	RegionCenter   Region = "center"
+	RegionTalnakh  Region = "talnakh"
+)
+
+// Channel — канал, по которому принята заявка. Определяет канал и стоимость уведомления.
+type Channel string
+
+const (
+	ChannelMiniApp Channel = "miniapp" // чат бота, 0 ₽
+	ChannelPhone   Channel = "phone"   // робозвонок → SMS
+)
+
+// BookingStatus — статус заявки.
+type BookingStatus string
+
+const (
+	StatusNew            BookingStatus = "new"
+	StatusConfirmed      BookingStatus = "confirmed"
+	StatusCompleted      BookingStatus = "completed"
+	StatusRejectedNoSeat BookingStatus = "rejected_no_seats"
+	StatusNoShow         BookingStatus = "no_show"
+)
+
+// allowedTransitions описывает конечный автомат статусов заявки:
+//
+//	новая → подтверждена → выполнена | отказ «нет мест» | неявка
+//
+// Отказы и неявки — терминальные, но фиксируются всегда:
+// спрос = принятые + отказанные, восстановить задним числом нельзя.
+var allowedTransitions = map[BookingStatus][]BookingStatus{
+	StatusNew:            {StatusConfirmed, StatusRejectedNoSeat},
+	StatusConfirmed:      {StatusCompleted, StatusNoShow},
+	StatusCompleted:      {},
+	StatusRejectedNoSeat: {},
+	StatusNoShow:         {},
+}
+
+// CanTransitionTo сообщает, допустим ли переход из текущего статуса в next.
+func (s BookingStatus) CanTransitionTo(next BookingStatus) bool {
+	for _, allowed := range allowedTransitions[s] {
+		if allowed == next {
+			return true
+		}
+	}
+	return false
+}
+
+// Booking — заявка (бронь).
+type Booking struct {
+	ID          int64
+	FlightID    int64
+	Seats       int
+	Phone       string // ПД: только в БД, не в логи
+	DropoffAddr string // ПД: только в БД, не в логи
+	Region      Region
+	Channel     Channel
+	Status      BookingStatus
+	AcceptedBy  string // кто принял заявку (оператор)
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// FlightStatus — статус прилёта/подачи рейса.
+type FlightStatus string
+
+const (
+	FlightScheduled FlightStatus = "scheduled"
+	FlightLanded    FlightStatus = "landed"
+	FlightDelayed   FlightStatus = "delayed"
+	FlightCancelled FlightStatus = "cancelled"
+)
+
+// Flight — рейс: план и факт прилёта, назначенные машина и водитель.
+type Flight struct {
+	ID          int64
+	Number      string
+	ScheduledAt time.Time
+	ActualAt    *time.Time // факт прилёта из API; nil, пока не сел
+	Status      FlightStatus
+	VehicleID   *int64 // назначенная машина; nil, пока не назначена
+	DriverID    *int64 // назначенный водитель; nil, пока не назначен
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}

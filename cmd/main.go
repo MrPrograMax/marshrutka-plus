@@ -1,0 +1,89 @@
+// Command marshrutka-plus — HTTP-точка входа диспетчерской.
+//
+// Каркас: поднимает HTTP-сервер с graceful shutdown и health-проверкой.
+// Подключение к БД опционально — пока не согласован драйвер PostgreSQL
+// (первая зависимость на согласование, см. CLAUDE.md), приложение работает без неё.
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel()}))
+	slog.SetDefault(logger)
+
+	if err := run(); err != nil {
+		slog.Error("fatal", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg := loadConfig()
+
+	// БД подключается только когда задан DATABASE_URL и зарегистрирован драйвер.
+	// Пока драйвер не добавлен, оставляем db == nil и поднимаем HTTP без БД.
+	var db *sql.DB
+	if cfg.DatabaseURL != "" {
+		var err error
+		db, err = sql.Open(cfg.DBDriver, cfg.DatabaseURL)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = db.Close() }()
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", healthz(db))
+
+	srv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	errCh := make(chan error, 1)
+	go func() {
+		slog.Info("http server listening", "addr", cfg.Addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		slog.Info("shutdown signal received")
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancel()
+	return srv.Shutdown(shutdownCtx)
+}
+
+// healthz отвечает 200, а при настроенной БД дополнительно пингует её.
+func healthz(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if db != nil {
+			if err := db.PingContext(r.Context()); err != nil {
+				http.Error(w, "db unavailable", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}
+}
