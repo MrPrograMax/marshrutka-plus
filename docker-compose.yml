@@ -1,0 +1,37 @@
+# Локальное окружение: app + PostgreSQL (см. CLAUDE.md).
+# В продакшене перед app встаёт Caddy (авто-TLS) — добавляется отдельным
+# compose-override на деплое, здесь его нет намеренно, чтобы локальный запуск был проще.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: marshrutka
+      POSTGRES_PASSWORD: marshrutka
+      POSTGRES_DB: marshrutka
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U marshrutka -d marshrutka"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build: .
+    environment:
+      APP_ADDR: ":8080"
+      # Драйвер PostgreSQL пока не подключён — до его согласования app работает без БД.
+      # После добавления драйвера раскомментировать:
+      # DATABASE_URL: "postgres://marshrutka:marshrutka@db:5432/marshrutka?sslmode=disable"
+      LOG_LEVEL: "info"
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
