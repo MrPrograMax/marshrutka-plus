@@ -15,22 +15,23 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
-
-	"github.com/MrPrograMax/marshrutka-plus/internal/config"
 )
 
 func main() {
-	cfg := config.Load()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel})))
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel()}))
+	slog.SetDefault(logger)
 
-	if err := run(cfg); err != nil {
+	if err := run(); err != nil {
 		slog.Error("fatal", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(cfg config.Config) error {
-	// db == nil, пока не задан DATABASE_URL и не подключён драйвер PostgreSQL.
+func run() error {
+	cfg := loadConfig()
+
+	// БД подключается только когда задан DATABASE_URL и зарегистрирован драйвер.
+	// Пока драйвер не добавлен, оставляем db == nil и поднимаем HTTP без БД.
 	var db *sql.DB
 	if cfg.DatabaseURL != "" {
 		var err error

@@ -11,20 +11,14 @@ import (
 
 // BookingRepository — доступ к заявкам.
 type BookingRepository interface {
-	// Create сохраняет заявку и возвращает её ID.
 	Create(ctx context.Context, b *models.Booking) (int64, error)
-	// Get возвращает заявку по ID.
 	Get(ctx context.Context, id int64) (*models.Booking, error)
-	// UpdateStatus меняет статус заявки.
 	UpdateStatus(ctx context.Context, id int64, status models.BookingStatus) error
-	// ListByFlight возвращает заявки рейса.
 	ListByFlight(ctx context.Context, flightID int64) ([]models.Booking, error)
 }
 
 // FlightRepository — доступ к рейсам.
 type FlightRepository interface {
-	// Upsert создаёт или обновляет рейс и возвращает его ID.
 	Upsert(ctx context.Context, f *models.Flight) (int64, error)
-	// Get возвращает рейс по ID.
 	Get(ctx context.Context, id int64) (*models.Flight, error)
 }

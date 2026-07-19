@@ -84,18 +84,15 @@ const (
 	FlightCancelled FlightStatus = "cancelled"
 )
 
-// Flight — рейс: план прилёта из расписания и факт с табло.
-// Назначение машин — в подачах (dispatches), не здесь: один прилёт обслуживают несколько машин.
+// Flight — рейс: план и факт прилёта, назначенные машина и водитель.
 type Flight struct {
 	ID          int64
-	YandexUID   *string    // thread.uid из Яндекс Расписаний; nil, если рейс не сверялся
-	Airline     string     // нормализованный код перевозчика (IATA)
-	Number      string     // номер рейса
-	FlightDate  time.Time  // плановая дата прилёта (неизменная идентичность рейса)
-	ScheduledAt time.Time  // план прилёта
-	EstimatedAt *time.Time // плывущий ETA с табло; nil, пока нет
-	ArrivedAt   *time.Time // факт посадки; nil, пока не сел
+	Number      string
+	ScheduledAt time.Time
+	ActualAt    *time.Time // факт прилёта из API; nil, пока не сел
 	Status      FlightStatus
+	VehicleID   *int64 // назначенная машина; nil, пока не назначена
+	DriverID    *int64 // назначенный водитель; nil, пока не назначен
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }
