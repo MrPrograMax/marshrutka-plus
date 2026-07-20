@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/MrPrograMax/marshrutka-plus/internal/config"
+
+	_ "github.com/jackc/pgx/v5/stdlib" // регистрирует драйвер database/sql "pgx"
 )
 
 func main() {
