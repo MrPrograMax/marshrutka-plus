@@ -1,0 +1,26 @@
+{{define "flight"}}
+{{template "layout-head" .}}
+<div class="screen-head">
+  <h1>{{.F.Airline}} {{.F.Number}}</h1>
+  <span class="sub">{{flDate .F.FlightDate}}</span>
+  <span class="badge {{flCls .F.Status}}">{{flRu .F.Status}}</span>
+</div>
+<p style="margin-top:0"><a href="/">← к доске</a></p>
+<div class="card">
+  <div class="times">
+    <div><div class="t-l">План прилёта</div><div class="t-v num">{{hm .F.ScheduledAt}}</div></div>
+    <div><div class="t-l">ETA (табло)</div><div class="t-v num">{{hmp .F.EstimatedAt}}</div></div>
+    <div><div class="t-l">Факт посадки</div><div class="t-v num">{{hmp .F.ArrivedAt}}</div></div>
+  </div>
+  {{if .Regions}}
+    {{range .Regions}}
+      <div class="region-h">{{.Name}}</div>
+      {{range .Items}}{{template "booking-row" .}}{{end}}
+    {{end}}
+  {{else}}
+    <div class="empty">Заявок на рейс пока нет.<br><a href="/bookings/new">Принять заявку</a></div>
+  {{end}}
+</div>
+<p class="note">Порядок развозки: Кайеркан → Центр → Талнах.</p>
+{{template "layout-foot" .}}
+{{end}}

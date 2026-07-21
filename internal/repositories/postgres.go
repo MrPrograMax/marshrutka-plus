@@ -124,6 +124,19 @@ func (r *PostgresBookingRepository) ListByFlight(ctx context.Context, flightID i
 	return out, rows.Err()
 }
 
+// CountByFlight возвращает число заявок рейса.
+func (r *PostgresBookingRepository) CountByFlight(ctx context.Context, flightID int64) (int, error) {
+	query, args, err := builder.Select("count(*)").From("bookings").Where(sq.Eq{"flight_id": flightID}).ToSql()
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count bookings: %w", err)
+	}
+	return n, nil
+}
+
 func scanBooking(s rowScanner) (*models.Booking, error) {
 	var (
 		b          models.Booking
@@ -207,6 +220,32 @@ func (r *PostgresFlightRepository) Get(ctx context.Context, id int64) (*models.F
 		return nil, fmt.Errorf("get flight: %w", err)
 	}
 	return f, nil
+}
+
+// ListByDate возвращает рейсы на указанную дату, отсортированные по времени прилёта.
+func (r *PostgresFlightRepository) ListByDate(ctx context.Context, date time.Time) ([]models.Flight, error) {
+	query, args, err := builder.Select(flightColumns...).From("flights").
+		Where(sq.Expr("flight_date = ?::date", date.Format("2006-01-02"))).
+		OrderBy("scheduled_at").
+		ToSql()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list flights: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []models.Flight
+	for rows.Next() {
+		f, err := scanFlight(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *f)
+	}
+	return out, rows.Err()
 }
 
 func scanFlight(s rowScanner) (*models.Flight, error) {

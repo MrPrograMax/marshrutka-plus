@@ -59,6 +59,11 @@ func (s BookingStatus) CanTransitionTo(next BookingStatus) bool {
 	return false
 }
 
+// NextStatuses возвращает статусы, в которые допустим переход из s (для кнопок в UI).
+func (s BookingStatus) NextStatuses() []BookingStatus {
+	return allowedTransitions[s]
+}
+
 // Booking — заявка (бронь).
 type Booking struct {
 	ID          int64

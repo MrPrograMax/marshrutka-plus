@@ -5,6 +5,7 @@ package repositories
 
 import (
 	"context"
+	"time"
 
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
 )
@@ -19,6 +20,8 @@ type BookingRepository interface {
 	UpdateStatus(ctx context.Context, id int64, status models.BookingStatus) error
 	// ListByFlight возвращает заявки рейса.
 	ListByFlight(ctx context.Context, flightID int64) ([]models.Booking, error)
+	// CountByFlight возвращает число заявок рейса.
+	CountByFlight(ctx context.Context, flightID int64) (int, error)
 }
 
 // FlightRepository — доступ к рейсам.
@@ -27,4 +30,6 @@ type FlightRepository interface {
 	Upsert(ctx context.Context, f *models.Flight) (int64, error)
 	// Get возвращает рейс по ID.
 	Get(ctx context.Context, id int64) (*models.Flight, error)
+	// ListByDate возвращает рейсы на дату, по времени прилёта.
+	ListByDate(ctx context.Context, date time.Time) ([]models.Flight, error)
 }
