@@ -15,6 +15,23 @@ jobs:
   go:
     name: lint · test · build
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: marshrutka
+          POSTGRES_PASSWORD: marshrutka
+          POSTGRES_DB: marshrutka
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U marshrutka"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://marshrutka:marshrutka@localhost:5432/marshrutka?sslmode=disable
+      TEST_DATABASE_URL: postgres://marshrutka:marshrutka@localhost:5432/marshrutka?sslmode=disable
     steps:
       - uses: actions/checkout@v4
 
@@ -25,6 +42,12 @@ jobs:
 
       - name: Lint (gofmt + go vet)
         run: make lint
+
+      - name: Install dev tools (goose)
+        run: make tools
+
+      - name: Apply migrations
+        run: make migrate-up
 
       - name: Test
         run: make test

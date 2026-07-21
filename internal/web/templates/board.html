@@ -1,0 +1,26 @@
+{{define "board"}}
+{{template "layout-head" .}}
+<div class="screen-head"><h1>Доска прилётов</h1><span class="sub">{{.Date}}</span></div>
+<div class="card">
+  {{if .Flights}}
+  <div class="twrap"><table>
+    <thead><tr><th>Рейс</th><th>План</th><th>ETA</th><th>Факт</th><th>Статус</th><th class="r">Заявки</th></tr></thead>
+    <tbody>
+    {{range .Flights}}
+      <tr>
+        <td class="flt"><a href="/flights/{{.F.ID}}">{{.F.Airline}} {{.F.Number}}</a></td>
+        <td class="num dim">{{hm .F.ScheduledAt}}</td>
+        <td class="num">{{hmp .F.EstimatedAt}}</td>
+        <td class="num">{{hmp .F.ArrivedAt}}</td>
+        <td><span class="badge {{flCls .F.Status}}">{{flRu .F.Status}}</span></td>
+        <td class="r num">{{.Bookings}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}
+  <div class="empty">На эту дату рейсов нет. <a href="/bookings/new">Принять заявку</a> — рейс заведётся автоматически.</div>
+  {{end}}
+</div>
+{{template "layout-foot" .}}
+{{end}}

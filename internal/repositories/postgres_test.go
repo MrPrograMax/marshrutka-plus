@@ -1,0 +1,140 @@
+package repositories
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/MrPrograMax/marshrutka-plus/internal/models"
+)
+
+// testDB подключается к тестовой БД из TEST_DATABASE_URL и чистит таблицы.
+// Без переменной окружения интеграционные тесты пропускаются (например, локально без БД).
+func testDB(t *testing.T) *sql.DB {
+	t.Helper()
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL не задан — интеграционные тесты репозиториев пропущены")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec("TRUNCATE flights, bookings, dispatches, vehicles, drivers RESTART IDENTITY CASCADE"); err != nil {
+		t.Fatalf("truncate: %v (миграции применены?)", err)
+	}
+	return db
+}
+
+func sampleFlight() *models.Flight {
+	uid := "7303A_9600213_test"
+	return &models.Flight{
+		YandexUID:   &uid,
+		Airline:     "Y7",
+		Number:      "103",
+		FlightDate:  time.Date(2026, 7, 21, 0, 0, 0, 0, time.UTC),
+		ScheduledAt: time.Date(2026, 7, 21, 0, 45, 0, 0, time.UTC),
+		Status:      models.FlightScheduled,
+	}
+}
+
+func TestFlightUpsertGet(t *testing.T) {
+	db := testDB(t)
+	repo := NewPostgresFlightRepository(db)
+	ctx := context.Background()
+
+	id, err := repo.Upsert(ctx, sampleFlight())
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if id == 0 {
+		t.Fatal("ожидался ненулевой id")
+	}
+
+	// Повторный upsert по тому же natural key — та же строка, не дубль.
+	id2, err := repo.Upsert(ctx, sampleFlight())
+	if err != nil {
+		t.Fatalf("upsert повторно: %v", err)
+	}
+	if id2 != id {
+		t.Fatalf("natural key должен вернуть тот же id: %d != %d", id2, id)
+	}
+
+	got, err := repo.Get(ctx, id)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Airline != "Y7" || got.Number != "103" {
+		t.Fatalf("неверные данные рейса: %+v", got)
+	}
+	if got.YandexUID == nil || *got.YandexUID == "" {
+		t.Fatal("yandex_uid должен сохраниться")
+	}
+
+	if _, err := repo.Get(ctx, 999999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ожидался ErrNotFound, получено: %v", err)
+	}
+}
+
+func TestBookingLifecycle(t *testing.T) {
+	db := testDB(t)
+	flights := NewPostgresFlightRepository(db)
+	bookings := NewPostgresBookingRepository(db)
+	ctx := context.Background()
+
+	flightID, err := flights.Upsert(ctx, sampleFlight())
+	if err != nil {
+		t.Fatalf("upsert flight: %v", err)
+	}
+
+	id, err := bookings.Create(ctx, &models.Booking{
+		FlightID:    flightID,
+		Seats:       2,
+		Phone:       "+70000000000",
+		DropoffAddr: "ул. Первомайская, 5",
+		Region:      models.RegionCenter,
+		Channel:     models.ChannelPhone,
+		Status:      models.StatusNew,
+		AcceptedBy:  "operator",
+	})
+	if err != nil {
+		t.Fatalf("create booking: %v", err)
+	}
+
+	got, err := bookings.Get(ctx, id)
+	if err != nil {
+		t.Fatalf("get booking: %v", err)
+	}
+	if got.Seats != 2 || got.Region != models.RegionCenter || got.Status != models.StatusNew || got.AcceptedBy != "operator" {
+		t.Fatalf("неверные данные заявки: %+v", got)
+	}
+
+	if err := bookings.UpdateStatus(ctx, id, models.StatusConfirmed); err != nil {
+		t.Fatalf("update status: %v", err)
+	}
+	got, err = bookings.Get(ctx, id)
+	if err != nil {
+		t.Fatalf("get after update: %v", err)
+	}
+	if got.Status != models.StatusConfirmed {
+		t.Fatalf("статус не обновился: %s", got.Status)
+	}
+
+	list, err := bookings.ListByFlight(ctx, flightID)
+	if err != nil {
+		t.Fatalf("list by flight: %v", err)
+	}
+	if len(list) != 1 || list[0].ID != id {
+		t.Fatalf("ожидалась 1 заявка рейса, получено: %d", len(list))
+	}
+
+	if err := bookings.UpdateStatus(ctx, 999999, models.StatusConfirmed); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ожидался ErrNotFound для несуществующей заявки, получено: %v", err)
+	}
+}

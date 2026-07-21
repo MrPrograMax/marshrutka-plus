@@ -44,6 +44,20 @@ func run(cfg config.Config) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz(db))
 
+	if db != nil {
+		flights := repositories.NewPostgresFlightRepository(db)
+		bookings := repositories.NewPostgresBookingRepository(db)
+		panel, err := web.New(flights, bookings, services.NewBookingService(bookings))
+		if err != nil {
+			return err
+		}
+		panel.Register(mux)
+	} else {
+		mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "БД не настроена: задайте DATABASE_URL", http.StatusServiceUnavailable)
+		})
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           mux,

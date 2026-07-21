@@ -59,6 +59,11 @@ func (s BookingStatus) CanTransitionTo(next BookingStatus) bool {
 	return false
 }
 
+// NextStatuses возвращает статусы, в которые допустим переход из s (для кнопок в UI).
+func (s BookingStatus) NextStatuses() []BookingStatus {
+	return allowedTransitions[s]
+}
+
 // Booking — заявка (бронь).
 type Booking struct {
 	ID          int64
@@ -69,7 +74,9 @@ type Booking struct {
 	Region      Region
 	Channel     Channel
 	Status      BookingStatus
-	AcceptedBy  string // кто принял заявку (оператор)
+	AcceptedBy  string     // кто принял заявку (оператор)
+	DispatchID  *int64     // подача, в которую распределена заявка; nil, пока не распределена
+	BoardedAt   *time.Time // отметка «посадил» (водитель); nil, пока не сел в машину
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }
@@ -98,4 +105,47 @@ type Flight struct {
 	Status      FlightStatus
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+// Vehicle — машина парка.
+type Vehicle struct {
+	ID        int64
+	Plate     string // гос-номер
+	Name      string // марка/модель
+	Capacity  int    // вместимость, мест
+	Active    bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// Driver — водитель.
+type Driver struct {
+	ID        int64
+	Name      string
+	Phone     string // служебный телефон (ПД)
+	Active    bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// DispatchStatus — статус подачи машины на рейс.
+type DispatchStatus string
+
+const (
+	DispatchPlanned    DispatchStatus = "planned"
+	DispatchDispatched DispatchStatus = "dispatched"
+	DispatchCompleted  DispatchStatus = "completed"
+	DispatchCancelled  DispatchStatus = "cancelled"
+)
+
+// Dispatch — подача: машина и водитель на рейс. Один прилёт обслуживают несколько подач.
+type Dispatch struct {
+	ID           int64
+	FlightID     int64
+	VehicleID    int64
+	DriverID     int64
+	Status       DispatchStatus
+	DispatchedAt *time.Time // машина подъехала → каскад «подана»; nil, пока не подана
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }

@@ -1,0 +1,55 @@
+package web
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/MrPrograMax/marshrutka-plus/internal/models"
+)
+
+// TestRenderTemplates исполняет каждый шаблон с примерными данными — без БД.
+// Ловит ошибки разбора, отсутствующие функции и неверные ссылки на поля.
+func TestRenderTemplates(t *testing.T) {
+	s, err := New(nil, nil, nil)
+	if err != nil {
+		t.Fatalf("New (разбор шаблонов): %v", err)
+	}
+
+	at := time.Date(2026, 7, 21, 7, 45, 0, 0, time.UTC)
+	flight := models.Flight{ID: 1, Airline: "Y7", Number: "103", FlightDate: at, ScheduledAt: at, Status: models.FlightScheduled}
+	booking := models.Booking{ID: 10, FlightID: 1, Seats: 2, Phone: "+70000000000", DropoffAddr: "ул. Первомайская, 5", Region: models.RegionKayerkan, Channel: models.ChannelPhone, Status: models.StatusNew}
+
+	cases := []struct {
+		name string
+		data any
+		want string
+	}{
+		{"board", boardData{page: page{"Доска", "board"}, Date: "21.07.2026", Flights: []boardFlight{{F: flight, Bookings: 3}}}, "Y7 103"},
+		{"flight", flightData{page: page{"Y7 103", "board"}, F: flight, Regions: groupByRegion([]models.Booking{booking})}, "Кайеркан"},
+		{"new", newData{page: page{"Приём заявки", "new"}, DateISO: "2026-07-21", Region: "center"}, "Приём заявки"},
+	}
+	for _, c := range cases {
+		var buf bytes.Buffer
+		if err := s.tmpl.ExecuteTemplate(&buf, c.name, c.data); err != nil {
+			t.Fatalf("исполнение %q: %v", c.name, err)
+		}
+		if !strings.Contains(buf.String(), c.want) {
+			t.Errorf("шаблон %q не содержит %q", c.name, c.want)
+		}
+	}
+
+	// В карточке рейса у заявки со статусом «новая» должны быть кнопки допустимых переходов.
+	var buf bytes.Buffer
+	if err := s.tmpl.ExecuteTemplate(&buf, "flight", flightData{page: page{"x", "board"}, F: flight, Regions: groupByRegion([]models.Booking{booking})}); err != nil {
+		t.Fatalf("flight: %v", err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "подтверждена") || !strings.Contains(out, "нет мест") {
+		t.Error("не отрендерились кнопки переходов из статуса «новая»")
+	}
+	if strings.Contains(out, "неявка") {
+		t.Error("из «новой» не должно быть перехода в «неявку»")
+	}
+}

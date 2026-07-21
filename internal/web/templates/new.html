@@ -1,0 +1,34 @@
+{{define "new"}}
+{{template "layout-head" .}}
+<div class="screen-head"><h1>Приём заявки</h1><span class="sub">канал: телефон</span></div>
+<div class="card" style="max-width:560px">
+  <form method="post" action="/bookings" style="padding:16px">
+    {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
+    <div class="note" style="margin:0 0 14px">Верификация рейса через Яндекс Расписания добавится адаптером (решение №17). Пока рейс заводится вручную и дедуплицируется по (авиакомпания, номер, дата).</div>
+    <div class="row2">
+      <div class="field"><label>Авиакомпания (IATA)</label><input name="airline" placeholder="Y7" value="{{.Airline}}" required></div>
+      <div class="field"><label>Номер рейса</label><input name="number" placeholder="103" value="{{.Number}}" required></div>
+    </div>
+    <div class="row2">
+      <div class="field"><label>Дата рейса</label><input type="date" name="flight_date" value="{{.DateISO}}" required></div>
+      <div class="field"><label>План прилёта (местное)</label><input type="time" name="scheduled" value="{{.Scheduled}}" required></div>
+    </div>
+    <hr style="border:0;border-top:1px solid var(--border);margin:6px 0 14px">
+    <div class="row2">
+      <div class="field"><label>Мест</label><input type="number" name="seats" min="1" value="{{.Seats}}" required></div>
+      <div class="field"><label>Район</label>
+        <select name="region">
+          <option value="kayerkan"{{if eq .Region "kayerkan"}} selected{{end}}>Кайеркан</option>
+          <option value="center"{{if eq .Region "center"}} selected{{end}}>Центр</option>
+          <option value="talnakh"{{if eq .Region "talnakh"}} selected{{end}}>Талнах</option>
+        </select>
+      </div>
+    </div>
+    <div class="field"><label>Телефон</label><input name="phone" placeholder="+7 999 000 00 00" value="{{.Phone}}" required></div>
+    <div class="field"><label>Адрес высадки</label><input name="dropoff" placeholder="Ленинский пр., 26" value="{{.Dropoff}}" required></div>
+    <div class="field"><label>Кто принял</label><input name="accepted_by" value="{{.AcceptedBy}}"></div>
+    <button class="btn" type="submit">Сохранить заявку</button>
+  </form>
+</div>
+{{template "layout-foot" .}}
+{{end}}
