@@ -17,6 +17,11 @@ import (
 	"time"
 
 	"github.com/MrPrograMax/marshrutka-plus/internal/config"
+	"github.com/MrPrograMax/marshrutka-plus/internal/repositories"
+	"github.com/MrPrograMax/marshrutka-plus/internal/services"
+	"github.com/MrPrograMax/marshrutka-plus/internal/web"
+
+	_ "github.com/jackc/pgx/v5/stdlib" // регистрирует драйвер database/sql "pgx"
 )
 
 func main() {
@@ -47,7 +52,18 @@ func run(cfg config.Config) error {
 	if db != nil {
 		flights := repositories.NewPostgresFlightRepository(db)
 		bookings := repositories.NewPostgresBookingRepository(db)
-		panel, err := web.New(flights, bookings, services.NewBookingService(bookings))
+		vehicles := repositories.NewPostgresVehicleRepository(db)
+		drivers := repositories.NewPostgresDriverRepository(db)
+		dispatches := repositories.NewPostgresDispatchRepository(db)
+		panel, err := web.New(web.Deps{
+			Flights:    flights,
+			Bookings:   bookings,
+			Vehicles:   vehicles,
+			Drivers:    drivers,
+			Dispatches: dispatches,
+			Booking:    services.NewBookingService(bookings),
+			Dispatch:   services.NewDispatchService(dispatches, bookings),
+		})
 		if err != nil {
 			return err
 		}

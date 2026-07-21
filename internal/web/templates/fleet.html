@@ -1,0 +1,72 @@
+{{define "fleet"}}
+{{template "layout-head" .}}
+<div class="screen-head"><h1>Парк</h1><span class="sub">машины и водители</span></div>
+{{if .Error}}<div class="err">{{.Error}}</div>{{end}}
+
+<div class="grid2">
+  <div class="card">
+    <div class="card-h"><h2>Машины</h2><span class="dim num">{{len .Vehicles}}</span></div>
+    <div class="twrap">
+      <table>
+        <thead><tr><th>Гос-номер</th><th>Марка</th><th class="r">Мест</th><th>Статус</th><th></th></tr></thead>
+        <tbody>
+        {{range .Vehicles}}
+          <tr>
+            <td class="flt">{{.Plate}}</td>
+            <td>{{if .Name}}{{.Name}}{{else}}<span class="dim">—</span>{{end}}</td>
+            <td class="r num">{{.Capacity}}</td>
+            <td>{{if .Active}}<span class="badge b-good">активна</span>{{else}}<span class="badge">не в парке</span>{{end}}</td>
+            <td class="r">
+              <form method="post" action="/vehicles/{{.ID}}/active" style="display:inline">
+                <input type="hidden" name="active" value="{{if .Active}}false{{else}}true{{end}}">
+                <button class="btn sm ghost" type="submit">{{if .Active}}Убрать{{else}}Вернуть{{end}}</button>
+              </form>
+            </td>
+          </tr>
+        {{else}}
+          <tr><td colspan="5" class="dim" style="padding:16px">Машин пока нет.</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    <form method="post" action="/vehicles" class="add-form">
+      <div class="field" style="margin:0"><label>Гос-номер</label><input name="plate" placeholder="Х123ХХ24" required></div>
+      <div class="field" style="margin:0"><label>Марка</label><input name="name" placeholder="Ford Transit"></div>
+      <div class="field" style="margin:0;max-width:90px"><label>Мест</label><input type="number" name="capacity" min="1" value="8" required></div>
+      <button class="btn" type="submit">Добавить</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <div class="card-h"><h2>Водители</h2><span class="dim num">{{len .Drivers}}</span></div>
+    <div class="twrap">
+      <table>
+        <thead><tr><th>Имя</th><th>Телефон</th><th>Статус</th><th></th></tr></thead>
+        <tbody>
+        {{range .Drivers}}
+          <tr>
+            <td class="flt">{{.Name}}</td>
+            <td class="num">{{.Phone}}</td>
+            <td>{{if .Active}}<span class="badge b-good">активен</span>{{else}}<span class="badge">не в парке</span>{{end}}</td>
+            <td class="r">
+              <form method="post" action="/drivers/{{.ID}}/active" style="display:inline">
+                <input type="hidden" name="active" value="{{if .Active}}false{{else}}true{{end}}">
+                <button class="btn sm ghost" type="submit">{{if .Active}}Убрать{{else}}Вернуть{{end}}</button>
+              </form>
+            </td>
+          </tr>
+        {{else}}
+          <tr><td colspan="4" class="dim" style="padding:16px">Водителей пока нет.</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    <form method="post" action="/drivers" class="add-form">
+      <div class="field" style="margin:0"><label>Имя</label><input name="name" placeholder="Иванов И." required></div>
+      <div class="field" style="margin:0"><label>Телефон</label><input name="phone" placeholder="+7 999 000 00 00" required></div>
+      <button class="btn" type="submit">Добавить</button>
+    </form>
+  </div>
+</div>
+{{template "layout-foot" .}}
+{{end}}

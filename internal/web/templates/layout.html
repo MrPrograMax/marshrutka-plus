@@ -61,6 +61,9 @@
   .pax .addr{font-weight:600}
   .pax .meta{font-size:12px;color:var(--muted)}
   .pax .right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+  .assign{display:inline-flex;gap:6px;align-items:center}
+  .assign select{font:inherit;font-size:12px;border:1px solid var(--border);border-radius:8px;padding:5px 8px;background:var(--surface-2);color:var(--ink);max-width:170px}
+  .assign select:focus{outline:2px solid var(--accent);outline-offset:1px}
   .times{display:flex;gap:20px;flex-wrap:wrap;padding:14px 16px}
   .times .t-l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
   .times .t-v{font-size:16px;font-weight:700}
@@ -69,6 +72,11 @@
   .field input,.field select{font:inherit;font-size:14px;border:1px solid var(--border);border-radius:8px;padding:9px 11px;background:var(--surface-2);color:var(--ink)}
   .field input:focus,.field select:focus{outline:2px solid var(--accent);outline-offset:1px}
   .row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+  @media (max-width:760px){.grid2{grid-template-columns:1fr}}
+  .add-form,.dispatch-form{display:flex;gap:10px;align-items:end;flex-wrap:wrap;padding:14px 16px;border-top:1px solid var(--border)}
+  .add-form .field input,.dispatch-form .field select{font:inherit;font-size:14px;border:1px solid var(--border);border-radius:8px;padding:9px 11px;background:var(--surface-2);color:var(--ink)}
+  .add-form .field input:focus,.dispatch-form .field select:focus{outline:2px solid var(--accent);outline-offset:1px}
   .err{color:var(--crit);font-size:13px;margin-bottom:12px}
   .note{font-size:12px;color:var(--muted);margin-top:6px}
   .empty{padding:34px 16px;text-align:center;color:var(--muted)}
@@ -80,6 +88,7 @@
   <nav class="nav">
     <a href="/" class="{{if eq .Nav "board"}}on{{end}}">Доска</a>
     <a href="/bookings/new" class="{{if eq .Nav "new"}}on{{end}}">Принять заявку</a>
+    <a href="/fleet" class="{{if eq .Nav "fleet"}}on{{end}}">Парк</a>
   </nav>
   <div class="spacer"></div>
   <div class="dim" style="font-size:12px">Оператор · смена</div>
@@ -95,16 +104,25 @@
 {{end}}
 
 {{define "booking-row"}}
-<div class="pax" id="booking-{{.ID}}">
+<div class="pax" id="booking-{{.B.ID}}">
   <div>
-    <div class="addr">{{.DropoffAddr}}</div>
-    <div class="meta num">{{.Phone}} · {{.Seats}} мест{{if .AcceptedBy}} · принял: {{.AcceptedBy}}{{end}}</div>
+    <div class="addr">{{.B.DropoffAddr}}</div>
+    <div class="meta num">{{.B.Phone}} · {{.B.Seats}} мест{{if .B.AcceptedBy}} · принял: {{.B.AcceptedBy}}{{end}}</div>
   </div>
   <div class="right">
-    <span class="badge {{bkCls .Status}}">{{bkRu .Status}}</span>
-    {{range .Status.NextStatuses}}
-    <form method="post" action="/bookings/{{$.ID}}/status"
-          hx-post="/bookings/{{$.ID}}/status" hx-target="#booking-{{$.ID}}" hx-swap="outerHTML"
+    {{if and .Dispatches (bkAssignable .B.Status)}}
+    <form method="post" action="/bookings/{{.B.ID}}/dispatch" class="assign">
+      <select name="dispatch_id" onchange="this.form.submit()">
+        <option value="">— не в машине —</option>
+        {{range .Dispatches}}<option value="{{.ID}}"{{if isAssigned $.B.DispatchID .ID}} selected{{end}}>{{.Label}}</option>{{end}}
+      </select>
+      <noscript><button class="btn sm ghost" type="submit">ок</button></noscript>
+    </form>
+    {{end}}
+    <span class="badge {{bkCls .B.Status}}">{{bkRu .B.Status}}</span>
+    {{range .B.Status.NextStatuses}}
+    <form method="post" action="/bookings/{{$.B.ID}}/status"
+          hx-post="/bookings/{{$.B.ID}}/status" hx-target="#booking-{{$.B.ID}}" hx-swap="outerHTML"
           style="display:inline">
       <input type="hidden" name="status" value="{{.}}">
       <button class="btn sm ghost" type="submit">→ {{bkRu .}}</button>

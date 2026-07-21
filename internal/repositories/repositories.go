@@ -18,10 +18,50 @@ type BookingRepository interface {
 	Get(ctx context.Context, id int64) (*models.Booking, error)
 	// UpdateStatus меняет статус заявки.
 	UpdateStatus(ctx context.Context, id int64, status models.BookingStatus) error
+	// Assign распределяет заявку в подачу; dispatchID == nil снимает распределение.
+	// Составной FK в БД гарантирует, что подача — того же рейса.
+	Assign(ctx context.Context, id int64, dispatchID *int64) error
 	// ListByFlight возвращает заявки рейса.
 	ListByFlight(ctx context.Context, flightID int64) ([]models.Booking, error)
 	// CountByFlight возвращает число заявок рейса.
 	CountByFlight(ctx context.Context, flightID int64) (int, error)
+}
+
+// VehicleRepository — доступ к машинам парка.
+type VehicleRepository interface {
+	// Create сохраняет машину и возвращает её ID.
+	Create(ctx context.Context, v *models.Vehicle) (int64, error)
+	// Get возвращает машину по ID.
+	Get(ctx context.Context, id int64) (*models.Vehicle, error)
+	// List возвращает все машины, по гос-номеру.
+	List(ctx context.Context) ([]models.Vehicle, error)
+	// SetActive включает/выключает машину (вывод из парка без удаления истории).
+	SetActive(ctx context.Context, id int64, active bool) error
+}
+
+// DriverRepository — доступ к водителям.
+type DriverRepository interface {
+	// Create сохраняет водителя и возвращает его ID.
+	Create(ctx context.Context, d *models.Driver) (int64, error)
+	// Get возвращает водителя по ID.
+	Get(ctx context.Context, id int64) (*models.Driver, error)
+	// List возвращает всех водителей, по имени.
+	List(ctx context.Context) ([]models.Driver, error)
+	// SetActive включает/выключает водителя.
+	SetActive(ctx context.Context, id int64, active bool) error
+}
+
+// DispatchRepository — доступ к подачам (машина+водитель на рейс).
+type DispatchRepository interface {
+	// Create сохраняет подачу (по умолчанию planned) и возвращает её ID.
+	Create(ctx context.Context, d *models.Dispatch) (int64, error)
+	// Get возвращает подачу по ID.
+	Get(ctx context.Context, id int64) (*models.Dispatch, error)
+	// ListByFlight возвращает подачи рейса, по времени создания.
+	ListByFlight(ctx context.Context, flightID int64) ([]models.Dispatch, error)
+	// UpdateStatus меняет статус подачи; при dispatchedAt != nil проставляет и время подачи.
+	// Допустимость перехода проверяет сервис, не репозиторий.
+	UpdateStatus(ctx context.Context, id int64, status models.DispatchStatus, dispatchedAt *time.Time) error
 }
 
 // FlightRepository — доступ к рейсам.

@@ -138,6 +138,35 @@ const (
 	DispatchCancelled  DispatchStatus = "cancelled"
 )
 
+// allowedDispatchTransitions описывает конечный автомат статусов подачи:
+//
+//	запланирована → подана → завершена | отменена
+//
+// Переход в «подана» означает, что машина подъехала (решение №19): тогда же
+// проставляется dispatched_at и позже запускается каскад уведомлений «подана».
+// Отмена возможна из запланированной и поданной; завершена и отменена — терминальные.
+var allowedDispatchTransitions = map[DispatchStatus][]DispatchStatus{
+	DispatchPlanned:    {DispatchDispatched, DispatchCancelled},
+	DispatchDispatched: {DispatchCompleted, DispatchCancelled},
+	DispatchCompleted:  {},
+	DispatchCancelled:  {},
+}
+
+// CanTransitionTo сообщает, допустим ли переход из текущего статуса подачи в next.
+func (s DispatchStatus) CanTransitionTo(next DispatchStatus) bool {
+	for _, allowed := range allowedDispatchTransitions[s] {
+		if allowed == next {
+			return true
+		}
+	}
+	return false
+}
+
+// NextStatuses возвращает статусы, в которые допустим переход из s (для кнопок в UI).
+func (s DispatchStatus) NextStatuses() []DispatchStatus {
+	return allowedDispatchTransitions[s]
+}
+
 // Dispatch — подача: машина и водитель на рейс. Один прилёт обслуживают несколько подач.
 type Dispatch struct {
 	ID           int64

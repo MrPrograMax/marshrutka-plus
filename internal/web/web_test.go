@@ -12,7 +12,7 @@ import (
 // TestRenderTemplates исполняет каждый шаблон с примерными данными — без БД.
 // Ловит ошибки разбора, отсутствующие функции и неверные ссылки на поля.
 func TestRenderTemplates(t *testing.T) {
-	s, err := New(nil, nil, nil)
+	s, err := New(Deps{})
 	if err != nil {
 		t.Fatalf("New (разбор шаблонов): %v", err)
 	}
