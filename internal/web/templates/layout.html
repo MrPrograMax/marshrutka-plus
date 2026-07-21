@@ -89,12 +89,13 @@
 
 {{define "layout-foot"}}
 </main>
+<script src="/static/htmx.min.js"></script>
 </body>
 </html>
 {{end}}
 
 {{define "booking-row"}}
-<div class="pax">
+<div class="pax" id="booking-{{.ID}}">
   <div>
     <div class="addr">{{.DropoffAddr}}</div>
     <div class="meta num">{{.Phone}} · {{.Seats}} мест{{if .AcceptedBy}} · принял: {{.AcceptedBy}}{{end}}</div>
@@ -102,7 +103,9 @@
   <div class="right">
     <span class="badge {{bkCls .Status}}">{{bkRu .Status}}</span>
     {{range .Status.NextStatuses}}
-    <form method="post" action="/bookings/{{$.ID}}/status" style="display:inline">
+    <form method="post" action="/bookings/{{$.ID}}/status"
+          hx-post="/bookings/{{$.ID}}/status" hx-target="#booking-{{$.ID}}" hx-swap="outerHTML"
+          style="display:inline">
       <input type="hidden" name="status" value="{{.}}">
       <button class="btn sm ghost" type="submit">→ {{bkRu .}}</button>
     </form>

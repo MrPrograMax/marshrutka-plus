@@ -19,6 +19,9 @@ import (
 //go:embed templates/*.html
 var templatesFS embed.FS
 
+//go:embed static/*
+var staticFS embed.FS
+
 // krat — местное время Норильска (UTC+7) для показа операторам.
 var krat = time.FixedZone("KRAT", 7*3600)
 
@@ -49,6 +52,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /bookings/new", s.newForm)
 	mux.HandleFunc("POST /bookings", s.createBooking)
 	mux.HandleFunc("POST /bookings/{id}/status", s.changeStatus)
+	mux.Handle("GET /static/", http.FileServerFS(staticFS))
 }
 
 type page struct {
@@ -234,6 +238,17 @@ func (s *Server) changeStatus(w http.ResponseWriter, r *http.Request) {
 	if err := s.booking.SetStatus(r.Context(), id, models.BookingStatus(r.FormValue("status"))); err != nil {
 		slog.Warn("смена статуса заявки отклонена", "booking", id, "err", err)
 	}
+
+	// HTMX-запрос → возвращаем обновлённую строку заявки для partial-swap.
+	if r.Header.Get("HX-Request") == "true" {
+		updated, err := s.bookings.Get(r.Context(), id)
+		if err != nil {
+			updated = b
+		}
+		s.render(w, "booking-row", *updated)
+		return
+	}
+	// Без JS — обычный редирект на карточку рейса.
 	http.Redirect(w, r, "/flights/"+strconv.FormatInt(b.FlightID, 10), http.StatusSeeOther)
 }
 
