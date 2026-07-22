@@ -70,6 +70,15 @@ func (f *fakeUserRepo) SetActive(_ context.Context, id int64, active bool) error
 	return nil
 }
 
+func (f *fakeUserRepo) UpdatePasswordHash(_ context.Context, id int64, hash string) error {
+	u, ok := f.byID[id]
+	if !ok {
+		return repositories.ErrNotFound
+	}
+	u.PasswordHash = hash
+	return nil
+}
+
 func TestAuthCreateAndAuthenticate(t *testing.T) {
 	ctx := context.Background()
 	repo := newFakeUserRepo()
@@ -113,8 +122,39 @@ func TestAuthCreateAndAuthenticate(t *testing.T) {
 		t.Fatalf("отключённая учётка: ожидался ErrInvalidCredentials, got %v", err)
 	}
 
-	// Пустой пароль при создании — ошибка.
-	if _, err := auth.CreateUser(ctx, "x", "", models.RoleOperator, ""); err == nil {
-		t.Fatal("пустой пароль должен отклоняться")
+	// Короткий пароль при создании — ошибка.
+	if _, err := auth.CreateUser(ctx, "x", "123", models.RoleOperator, ""); err == nil {
+		t.Fatal("короткий пароль должен отклоняться")
+	}
+}
+
+func TestAuthSetPassword(t *testing.T) {
+	ctx := context.Background()
+	repo := newFakeUserRepo()
+	auth := NewAuthService(repo)
+
+	id, err := auth.CreateUser(ctx, "operator", "old-pass", models.RoleOperator, "Оператор")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	// Слишком короткий новый пароль — отклоняем, хэш не меняем.
+	oldHash := repo.byID[id].PasswordHash
+	if err := auth.SetPassword(ctx, id, "12345"); err == nil {
+		t.Fatal("короткий пароль должен отклоняться")
+	}
+	if repo.byID[id].PasswordHash != oldHash {
+		t.Fatal("при отклонённом пароле хэш не должен меняться")
+	}
+
+	// Смена пароля: старый больше не подходит, новый — да.
+	if err := auth.SetPassword(ctx, id, "new-pass"); err != nil {
+		t.Fatalf("set password: %v", err)
+	}
+	if _, err := auth.Authenticate(ctx, "operator", "old-pass"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatal("старый пароль не должен подходить после смены")
+	}
+	if _, err := auth.Authenticate(ctx, "operator", "new-pass"); err != nil {
+		t.Fatalf("новый пароль должен подходить: %v", err)
 	}
 }

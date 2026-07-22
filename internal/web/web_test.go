@@ -77,4 +77,17 @@ func TestRenderAuthTemplates(t *testing.T) {
 	if !strings.Contains(forbidden.String(), "Водитель") {
 		t.Error("страница «нет доступа» не показала роль")
 	}
+
+	var users bytes.Buffer
+	ud := usersData{
+		page:            pageForUser(&models.User{Login: "owner", Role: models.RoleManager}, "Сотрудники", "users"),
+		Users:           []userRow{{U: models.User{Login: "operator", Role: models.RoleOperator, Active: true}, CanToggle: true, CanResetPw: true}},
+		AssignableRoles: []roleOption{{Value: models.RoleOperator, Label: "Оператор"}},
+	}
+	if err := s.tmpl.ExecuteTemplate(&users, "users", ud); err != nil {
+		t.Fatalf("users: %v", err)
+	}
+	if !strings.Contains(users.String(), "operator") || !strings.Contains(users.String(), "Отключить") {
+		t.Error("список учёток не отрендерился")
+	}
 }

@@ -65,10 +65,11 @@ func New(d Deps) (*Server, error) {
 	return &Server{d: d, tmpl: tmpl, sessions: newSessionStore(ttl), secureCookies: d.SecureCookies}, nil
 }
 
-// Роли доступа: диспетчерская — оператор и выше; управление парком — менеджер и выше.
+// Роли доступа: диспетчерская — оператор и выше; парк и учётки — менеджер и выше.
 var (
-	dispatchRoles = []models.Role{models.RoleOperator, models.RoleManager, models.RoleSuper}
-	fleetRoles    = []models.Role{models.RoleManager, models.RoleSuper}
+	dispatchRoles   = []models.Role{models.RoleOperator, models.RoleManager, models.RoleSuper}
+	fleetRoles      = []models.Role{models.RoleManager, models.RoleSuper}
+	userManageRoles = []models.Role{models.RoleManager, models.RoleSuper}
 )
 
 // Register монтирует маршруты панели на mux. Всё, кроме входа и статики,
@@ -96,6 +97,12 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /vehicles/{id}/active", s.guard(fleetRoles, s.toggleVehicle))
 	mux.HandleFunc("POST /drivers", s.guard(fleetRoles, s.createDriver))
 	mux.HandleFunc("POST /drivers/{id}/active", s.guard(fleetRoles, s.toggleDriver))
+
+	// Управление учётками — менеджер/супер (тонкая иерархия — в самих обработчиках).
+	mux.HandleFunc("GET /users", s.guard(userManageRoles, s.users))
+	mux.HandleFunc("POST /users", s.guard(userManageRoles, s.createUser))
+	mux.HandleFunc("POST /users/{id}/active", s.guard(userManageRoles, s.toggleUser))
+	mux.HandleFunc("POST /users/{id}/password", s.guard(userManageRoles, s.resetUserPassword))
 }
 
 type page struct {
@@ -105,8 +112,11 @@ type page struct {
 	UserRole models.Role
 }
 
-// canFleet сообщает шаблону, показывать ли раздел «Парк» (менеджер и выше).
+// CanFleet сообщает шаблону, показывать ли раздел «Парк» (менеджер и выше).
 func (p page) CanFleet() bool { return hasRole(p.UserRole, fleetRoles) }
+
+// CanManageUsers сообщает шаблону, показывать ли раздел «Сотрудники» (менеджер и выше).
+func (p page) CanManageUsers() bool { return hasRole(p.UserRole, userManageRoles) }
 
 // pageForUser собирает шапку страницы с данными вошедшего пользователя.
 func pageForUser(u *models.User, title, nav string) page {

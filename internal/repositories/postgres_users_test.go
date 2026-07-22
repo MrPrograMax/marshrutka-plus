@@ -52,6 +52,13 @@ func TestUserRepository(t *testing.T) {
 		t.Fatal("учётка должна была стать неактивной")
 	}
 
+	if err := users.UpdatePasswordHash(ctx, id, "$2a$10$newhashvalue"); err != nil {
+		t.Fatalf("update password: %v", err)
+	}
+	if u, _ := users.GetByID(ctx, id); u.PasswordHash != "$2a$10$newhashvalue" {
+		t.Fatal("хэш пароля должен обновиться")
+	}
+
 	list, err := users.List(ctx)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("список пользователей: %v, len=%d", err, len(list))

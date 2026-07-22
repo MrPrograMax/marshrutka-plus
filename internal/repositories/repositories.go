@@ -63,6 +63,8 @@ type UserRepository interface {
 	List(ctx context.Context) ([]models.User, error)
 	// SetActive включает/выключает учётную запись.
 	SetActive(ctx context.Context, id int64, active bool) error
+	// UpdatePasswordHash задаёт новый хэш пароля (сброс пароля админом).
+	UpdatePasswordHash(ctx context.Context, id int64, hash string) error
 }
 
 // DispatchRepository — доступ к подачам (машина+водитель на рейс).

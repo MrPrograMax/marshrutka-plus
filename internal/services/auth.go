@@ -15,6 +15,9 @@ import (
 // Один код на все случаи: не раскрываем, что именно не совпало.
 var ErrInvalidCredentials = errors.New("неверные учётные данные")
 
+// MinPasswordLen — минимальная длина пароля при заведении учётки и сбросе.
+const MinPasswordLen = 6
+
 // AuthService — аутентификация и провижн учётных записей (решение №18).
 type AuthService struct {
 	users     repositories.UserRepository
@@ -53,10 +56,13 @@ func (s *AuthService) Authenticate(ctx context.Context, login, password string) 
 }
 
 // CreateUser заводит учётную запись с захэшированным паролем.
-// Валидность роли гарантирует CHECK в схеме; пустые логин/пароль отсекаем здесь.
+// Валидность роли гарантирует CHECK в схеме; логин и длину пароля проверяем здесь.
 func (s *AuthService) CreateUser(ctx context.Context, login, password string, role models.Role, name string) (int64, error) {
-	if login == "" || password == "" {
-		return 0, fmt.Errorf("логин и пароль обязательны")
+	if login == "" {
+		return 0, fmt.Errorf("логин обязателен")
+	}
+	if len(password) < MinPasswordLen {
+		return 0, fmt.Errorf("пароль короче %d символов", MinPasswordLen)
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), s.cost)
 	if err != nil {
@@ -68,4 +74,16 @@ func (s *AuthService) CreateUser(ctx context.Context, login, password string, ro
 		Role:         role,
 		Name:         name,
 	})
+}
+
+// SetPassword задаёт новый пароль существующей учётке (сброс админом или самим собой).
+func (s *AuthService) SetPassword(ctx context.Context, userID int64, password string) error {
+	if len(password) < MinPasswordLen {
+		return fmt.Errorf("пароль короче %d символов", MinPasswordLen)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), s.cost)
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
+	return s.users.UpdatePasswordHash(ctx, userID, string(hash))
 }

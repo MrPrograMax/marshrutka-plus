@@ -166,6 +166,41 @@ func hasRole(role models.Role, allowed []models.Role) bool {
 	return false
 }
 
+// canManage сообщает, вправе ли актор заводить учётку с ролью target и управлять
+// ею (решение №18): супер — любые роли, менеджер — только оператор и водитель.
+func canManage(actor, target models.Role) bool {
+	switch actor {
+	case models.RoleSuper:
+		return true
+	case models.RoleManager:
+		return target == models.RoleOperator || target == models.RoleDriver
+	default:
+		return false
+	}
+}
+
+// assignableRoles — роли, которые актор вправе назначать при создании учётки.
+func assignableRoles(actor models.Role) []models.Role {
+	switch actor {
+	case models.RoleSuper:
+		return []models.Role{models.RoleSuper, models.RoleManager, models.RoleOperator, models.RoleDriver}
+	case models.RoleManager:
+		return []models.Role{models.RoleOperator, models.RoleDriver}
+	}
+	return nil
+}
+
+// canAssign проверяет, что target — из числа ролей, назначаемых актором.
+// Строже canManage: отсекает и неизвестные строки роли из формы.
+func canAssign(actor, target models.Role) bool {
+	for _, r := range assignableRoles(actor) {
+		if r == target {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 	// Уже вошедшего сразу на доску.
 	if s.currentUser(r) != nil {

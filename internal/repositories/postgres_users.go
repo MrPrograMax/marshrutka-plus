@@ -93,6 +93,25 @@ func (r *PostgresUserRepository) SetActive(ctx context.Context, id int64, active
 	return setActive(ctx, r.db, "users", id, active)
 }
 
+func (r *PostgresUserRepository) UpdatePasswordHash(ctx context.Context, id int64, hash string) error {
+	query, args, err := builder.Update("users").
+		Set("password_hash", hash).
+		Set("updated_at", sq.Expr("now()")).
+		Where(sq.Eq{"id": id}).
+		ToSql()
+	if err != nil {
+		return err
+	}
+	res, err := r.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("update password: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func scanUser(s rowScanner) (*models.User, error) {
 	var (
 		u    models.User
