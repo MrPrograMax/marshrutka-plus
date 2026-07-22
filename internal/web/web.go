@@ -35,14 +35,21 @@ type Deps struct {
 	Vehicles   repositories.VehicleRepository
 	Drivers    repositories.DriverRepository
 	Dispatches repositories.DispatchRepository
+	Users      repositories.UserRepository
 	Booking    *services.BookingService
 	Dispatch   *services.DispatchService
+	Auth       *services.AuthService
+
+	SessionTTL    time.Duration // время жизни сессии
+	SecureCookies bool          // Secure на куки сессии (true за TLS-прокси)
 }
 
 // Server — HTTP-обработчики панели оператора поверх репозиториев и сервисов.
 type Server struct {
-	d    Deps
-	tmpl *template.Template
+	d             Deps
+	tmpl          *template.Template
+	sessions      *sessionStore
+	secureCookies bool
 }
 
 // New создаёт сервер панели и разбирает шаблоны.
@@ -51,30 +58,85 @@ func New(d Deps) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{d: d, tmpl: tmpl}, nil
+	ttl := d.SessionTTL
+	if ttl <= 0 {
+		ttl = 12 * time.Hour
+	}
+	return &Server{d: d, tmpl: tmpl, sessions: newSessionStore(ttl), secureCookies: d.SecureCookies}, nil
 }
 
-// Register монтирует маршруты панели на mux.
+// Роли доступа: диспетчерская — оператор и выше; управление парком — менеджер и выше.
+var (
+	dispatchRoles = []models.Role{models.RoleOperator, models.RoleManager, models.RoleSuper}
+	fleetRoles    = []models.Role{models.RoleManager, models.RoleSuper}
+)
+
+// Register монтирует маршруты панели на mux. Всё, кроме входа и статики,
+// закрыто guard'ом по ролям.
 func (s *Server) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /", s.board)
-	mux.HandleFunc("GET /flights/{id}", s.flightDetail)
-	mux.HandleFunc("GET /bookings/new", s.newForm)
-	mux.HandleFunc("POST /bookings", s.createBooking)
-	mux.HandleFunc("POST /bookings/{id}/status", s.changeStatus)
-	mux.HandleFunc("POST /bookings/{id}/dispatch", s.assignBooking)
-	mux.HandleFunc("GET /fleet", s.fleet)
-	mux.HandleFunc("POST /vehicles", s.createVehicle)
-	mux.HandleFunc("POST /vehicles/{id}/active", s.toggleVehicle)
-	mux.HandleFunc("POST /drivers", s.createDriver)
-	mux.HandleFunc("POST /drivers/{id}/active", s.toggleDriver)
-	mux.HandleFunc("POST /flights/{id}/dispatches", s.createDispatch)
-	mux.HandleFunc("POST /dispatches/{id}/status", s.changeDispatchStatus)
+	// Публичные маршруты.
+	mux.HandleFunc("GET /login", s.loginForm)
+	mux.HandleFunc("POST /login", s.login)
+	mux.HandleFunc("POST /logout", s.logout)
 	mux.Handle("GET /static/", http.FileServerFS(staticFS))
+
+	// Диспетчерская — оператор/менеджер/супер.
+	mux.HandleFunc("GET /", s.guard(dispatchRoles, s.board))
+	mux.HandleFunc("GET /flights/{id}", s.guard(dispatchRoles, s.flightDetail))
+	mux.HandleFunc("GET /bookings/new", s.guard(dispatchRoles, s.newForm))
+	mux.HandleFunc("POST /bookings", s.guard(dispatchRoles, s.createBooking))
+	mux.HandleFunc("POST /bookings/{id}/status", s.guard(dispatchRoles, s.changeStatus))
+	mux.HandleFunc("POST /bookings/{id}/dispatch", s.guard(dispatchRoles, s.assignBooking))
+	mux.HandleFunc("POST /flights/{id}/dispatches", s.guard(dispatchRoles, s.createDispatch))
+	mux.HandleFunc("POST /dispatches/{id}/status", s.guard(dispatchRoles, s.changeDispatchStatus))
+
+	// Управление парком — менеджер/супер.
+	mux.HandleFunc("GET /fleet", s.guard(fleetRoles, s.fleet))
+	mux.HandleFunc("POST /vehicles", s.guard(fleetRoles, s.createVehicle))
+	mux.HandleFunc("POST /vehicles/{id}/active", s.guard(fleetRoles, s.toggleVehicle))
+	mux.HandleFunc("POST /drivers", s.guard(fleetRoles, s.createDriver))
+	mux.HandleFunc("POST /drivers/{id}/active", s.guard(fleetRoles, s.toggleDriver))
 }
 
 type page struct {
-	Title string
-	Nav   string
+	Title    string
+	Nav      string
+	UserName string
+	UserRole models.Role
+}
+
+// canFleet сообщает шаблону, показывать ли раздел «Парк» (менеджер и выше).
+func (p page) CanFleet() bool { return hasRole(p.UserRole, fleetRoles) }
+
+// pageForUser собирает шапку страницы с данными вошедшего пользователя.
+func pageForUser(u *models.User, title, nav string) page {
+	pg := page{Title: title, Nav: nav}
+	if u != nil {
+		name := u.Name
+		if name == "" {
+			name = u.Login
+		}
+		pg.UserName = name
+		pg.UserRole = u.Role
+	}
+	return pg
+}
+
+// page строит шапку для текущего запроса, беря пользователя из контекста.
+func (s *Server) page(r *http.Request, title, nav string) page {
+	return pageForUser(userFrom(r.Context()), title, nav)
+}
+
+// loginData — данные страницы входа.
+type loginData struct {
+	Next  string
+	Login string
+	Error string
+}
+
+// forbiddenData — страница «нет доступа».
+type forbiddenData struct {
+	page
 }
 
 type boardFlight struct {
@@ -169,7 +231,7 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, boardFlight{F: f, Bookings: n})
 	}
-	s.render(w, "board", boardData{page: page{"Доска", "board"}, Date: date.Format("02.01.2006"), Flights: rows})
+	s.render(w, "board", boardData{page: s.page(r, "Доска", "board"), Date: date.Format("02.01.2006"), Flights: rows})
 }
 
 func (s *Server) flightDetail(w http.ResponseWriter, r *http.Request) {
@@ -192,7 +254,7 @@ func (s *Server) flightDetail(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "заявки рейса", err)
 		return
 	}
-	data := flightData{page: page{f.Airline + " " + f.Number, "board"}, F: *f, Regions: groupByRegion(bookings)}
+	data := flightData{page: s.page(r, f.Airline+" "+f.Number, "board"), F: *f, Regions: groupByRegion(bookings)}
 	if err := s.fillDispatchData(r, &data, id, bookings); err != nil {
 		s.fail(w, "подачи рейса", err)
 		return
@@ -269,13 +331,24 @@ func dispatchLabel(v models.Vehicle, d models.Driver) string {
 
 func (s *Server) newForm(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "new", newData{
-		page:       page{"Приём заявки", "new"},
+		page:       s.page(r, "Приём заявки", "new"),
 		DateISO:    time.Now().In(krat).Format("2006-01-02"),
 		Scheduled:  "07:45",
 		Seats:      "1",
 		Region:     "center",
-		AcceptedBy: "смена",
+		AcceptedBy: acceptedName(r),
 	})
+}
+
+// acceptedName — имя вошедшего оператора для поля «кто принял» (fallback — логин).
+func acceptedName(r *http.Request) string {
+	if u := userFrom(r.Context()); u != nil {
+		if u.Name != "" {
+			return u.Name
+		}
+		return u.Login
+	}
+	return ""
 }
 
 func (s *Server) createBooking(w http.ResponseWriter, r *http.Request) {
@@ -284,7 +357,7 @@ func (s *Server) createBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	form := newData{
-		page:       page{"Приём заявки", "new"},
+		page:       s.page(r, "Приём заявки", "new"),
 		DateISO:    r.FormValue("flight_date"),
 		Scheduled:  r.FormValue("scheduled"),
 		Airline:    r.FormValue("airline"),
@@ -293,7 +366,7 @@ func (s *Server) createBooking(w http.ResponseWriter, r *http.Request) {
 		Region:     r.FormValue("region"),
 		Phone:      r.FormValue("phone"),
 		Dropoff:    r.FormValue("dropoff"),
-		AcceptedBy: r.FormValue("accepted_by"),
+		AcceptedBy: acceptedName(r), // кто принял — вошедший оператор, не поле формы
 	}
 
 	seats, err := strconv.Atoi(form.Seats)
@@ -418,7 +491,7 @@ func (s *Server) renderFleet(w http.ResponseWriter, r *http.Request, msg string)
 		s.fail(w, "список водителей", err)
 		return
 	}
-	s.render(w, "fleet", fleetData{page: page{"Парк", "fleet"}, Vehicles: vehicles, Drivers: drivers, Error: msg})
+	s.render(w, "fleet", fleetData{page: s.page(r, "Парк", "fleet"), Vehicles: vehicles, Drivers: drivers, Error: msg})
 }
 
 func (s *Server) createVehicle(w http.ResponseWriter, r *http.Request) {
@@ -594,6 +667,7 @@ func funcs() template.FuncMap {
 		"dispRu":       dispatchStatusRu,
 		"dispCls":      dispatchStatusCls,
 		"regionRu":     regionRu,
+		"roleRu":       roleRu,
 		"row":          func(b models.Booking, opts []dispatchOption) bookingRow { return bookingRow{B: b, Dispatches: opts} },
 		"isAssigned":   func(cur *int64, id int64) bool { return cur != nil && *cur == id },
 	}
@@ -701,6 +775,20 @@ func regionRu(r models.Region) string {
 		return "Центр"
 	case models.RegionTalnakh:
 		return "Талнах"
+	}
+	return string(r)
+}
+
+func roleRu(r models.Role) string {
+	switch r {
+	case models.RoleSuper:
+		return "Супер"
+	case models.RoleManager:
+		return "Менеджер"
+	case models.RoleOperator:
+		return "Оператор"
+	case models.RoleDriver:
+		return "Водитель"
 	}
 	return string(r)
 }

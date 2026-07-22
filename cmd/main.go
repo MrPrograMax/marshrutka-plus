@@ -55,14 +55,19 @@ func run(cfg config.Config) error {
 		vehicles := repositories.NewPostgresVehicleRepository(db)
 		drivers := repositories.NewPostgresDriverRepository(db)
 		dispatches := repositories.NewPostgresDispatchRepository(db)
+		users := repositories.NewPostgresUserRepository(db)
 		panel, err := web.New(web.Deps{
-			Flights:    flights,
-			Bookings:   bookings,
-			Vehicles:   vehicles,
-			Drivers:    drivers,
-			Dispatches: dispatches,
-			Booking:    services.NewBookingService(bookings),
-			Dispatch:   services.NewDispatchService(dispatches, bookings),
+			Flights:       flights,
+			Bookings:      bookings,
+			Vehicles:      vehicles,
+			Drivers:       drivers,
+			Dispatches:    dispatches,
+			Users:         users,
+			Booking:       services.NewBookingService(bookings),
+			Dispatch:      services.NewDispatchService(dispatches, bookings),
+			Auth:          services.NewAuthService(users),
+			SessionTTL:    cfg.SessionTTL,
+			SecureCookies: cfg.SecureCookies,
 		})
 		if err != nil {
 			return err

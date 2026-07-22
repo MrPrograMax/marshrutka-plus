@@ -14,6 +14,8 @@ type Config struct {
 	DBDriver        string        // имя зарегистрированного драйвера, DB_DRIVER
 	ShutdownTimeout time.Duration // таймаут graceful shutdown
 	LogLevel        slog.Level    // уровень логирования, LOG_LEVEL
+	SessionTTL      time.Duration // время жизни сессии оператора
+	SecureCookies   bool          // ставить Secure на куки сессии, APP_SECURE_COOKIES (true за TLS-прокси)
 }
 
 // Load читает конфигурацию из окружения, подставляя значения по умолчанию.
@@ -24,6 +26,8 @@ func Load() Config {
 		DBDriver:        env("DB_DRIVER", "pgx"),
 		ShutdownTimeout: 10 * time.Second,
 		LogLevel:        logLevel(env("LOG_LEVEL", "info")),
+		SessionTTL:      12 * time.Hour,
+		SecureCookies:   env("APP_SECURE_COOKIES", "") == "true",
 	}
 }
 

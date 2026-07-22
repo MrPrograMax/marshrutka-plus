@@ -1,0 +1,25 @@
+{{define "login"}}<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вход · Маршрутка Плюс</title>
+{{template "styles"}}
+</head>
+<body>
+<div class="auth-wrap">
+  <div class="auth-card">
+    <div class="auth-brand brand"><span class="logo" aria-hidden="true">М</span>Маршрутка&nbsp;Плюс</div>
+    <h1 style="font-size:18px;margin:0 0 14px">Вход в диспетчерскую</h1>
+    {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
+    <form method="post" action="/login">
+      <input type="hidden" name="next" value="{{.Next}}">
+      <div class="field"><label>Логин</label><input name="login" value="{{.Login}}" autofocus required></div>
+      <div class="field"><label>Пароль</label><input type="password" name="password" required></div>
+      <button class="btn block" type="submit">Войти</button>
+    </form>
+  </div>
+</div>
+</body>
+</html>
+{{end}}

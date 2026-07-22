@@ -1,10 +1,4 @@
-{{define "layout-head"}}<!doctype html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} · Маршрутка Плюс</title>
-<style>
+{{define "styles"}}<style>
   :root {
     --bg:#eef1f5; --surface:#fff; --surface-2:#f5f8fb; --ink:#16202b; --ink-2:#4a5866;
     --muted:#7c8a99; --border:#dbe2ea; --accent:#2c6e9e; --accent-ink:#fff;
@@ -33,6 +27,7 @@
   .nav a.on{background:var(--surface);color:var(--ink);box-shadow:var(--shadow)}
   .nav a:hover{text-decoration:none}
   .spacer{flex:1}
+  .who{display:flex;align-items:center;gap:10px;font-size:12px}
   main{max-width:1000px;margin:0 auto;padding:22px 20px 60px}
   .screen-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:14px}
   .screen-head .sub{color:var(--muted);font-size:13px}
@@ -54,6 +49,7 @@
   .btn{font:inherit;font-weight:600;font-size:13px;cursor:pointer;padding:8px 14px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);display:inline-flex;align-items:center;gap:7px}
   .btn.ghost{background:var(--surface);color:var(--ink);border-color:var(--border)}
   .btn.sm{padding:5px 10px;font-size:12px}
+  .btn.block{width:100%;justify-content:center;padding:10px 14px}
   .btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .region-h{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:16px 16px 6px;display:flex;align-items:center;gap:8px}
   .region-h::after{content:"";flex:1;height:1px;background:var(--border)}
@@ -80,7 +76,18 @@
   .err{color:var(--crit);font-size:13px;margin-bottom:12px}
   .note{font-size:12px;color:var(--muted);margin-top:6px}
   .empty{padding:34px 16px;text-align:center;color:var(--muted)}
-</style>
+  .auth-wrap{min-height:100vh;display:grid;place-items:center;padding:20px}
+  .auth-card{width:100%;max-width:360px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);padding:24px}
+  .auth-brand{display:flex;align-items:center;gap:10px;margin-bottom:18px;font-weight:700}
+</style>{{end}}
+
+{{define "layout-head"}}<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Маршрутка Плюс</title>
+{{template "styles"}}
 </head>
 <body>
 <div class="topbar">
@@ -88,10 +95,13 @@
   <nav class="nav">
     <a href="/" class="{{if eq .Nav "board"}}on{{end}}">Доска</a>
     <a href="/bookings/new" class="{{if eq .Nav "new"}}on{{end}}">Принять заявку</a>
-    <a href="/fleet" class="{{if eq .Nav "fleet"}}on{{end}}">Парк</a>
+    {{if .CanFleet}}<a href="/fleet" class="{{if eq .Nav "fleet"}}on{{end}}">Парк</a>{{end}}
   </nav>
   <div class="spacer"></div>
-  <div class="dim" style="font-size:12px">Оператор · смена</div>
+  <div class="who">
+    {{if .UserName}}<span class="dim">{{.UserName}} · {{roleRu .UserRole}}</span>
+    <form method="post" action="/logout" style="display:inline"><button class="btn sm ghost" type="submit">Выйти</button></form>{{end}}
+  </div>
 </div>
 <main>
 {{end}}

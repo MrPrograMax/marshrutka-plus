@@ -26,9 +26,9 @@ func TestRenderTemplates(t *testing.T) {
 		data any
 		want string
 	}{
-		{"board", boardData{page: page{"Доска", "board"}, Date: "21.07.2026", Flights: []boardFlight{{F: flight, Bookings: 3}}}, "Y7 103"},
-		{"flight", flightData{page: page{"Y7 103", "board"}, F: flight, Regions: groupByRegion([]models.Booking{booking})}, "Кайеркан"},
-		{"new", newData{page: page{"Приём заявки", "new"}, DateISO: "2026-07-21", Region: "center"}, "Приём заявки"},
+		{"board", boardData{page: page{Title: "Доска", Nav: "board"}, Date: "21.07.2026", Flights: []boardFlight{{F: flight, Bookings: 3}}}, "Y7 103"},
+		{"flight", flightData{page: page{Title: "Y7 103", Nav: "board"}, F: flight, Regions: groupByRegion([]models.Booking{booking})}, "Кайеркан"},
+		{"new", newData{page: page{Title: "Приём заявки", Nav: "new"}, DateISO: "2026-07-21", Region: "center"}, "Приём заявки"},
 	}
 	for _, c := range cases {
 		var buf bytes.Buffer
@@ -42,7 +42,7 @@ func TestRenderTemplates(t *testing.T) {
 
 	// В карточке рейса у заявки со статусом «новая» должны быть кнопки допустимых переходов.
 	var buf bytes.Buffer
-	if err := s.tmpl.ExecuteTemplate(&buf, "flight", flightData{page: page{"x", "board"}, F: flight, Regions: groupByRegion([]models.Booking{booking})}); err != nil {
+	if err := s.tmpl.ExecuteTemplate(&buf, "flight", flightData{page: page{Title: "x", Nav: "board"}, F: flight, Regions: groupByRegion([]models.Booking{booking})}); err != nil {
 		t.Fatalf("flight: %v", err)
 	}
 	out := buf.String()
@@ -51,5 +51,30 @@ func TestRenderTemplates(t *testing.T) {
 	}
 	if strings.Contains(out, "неявка") {
 		t.Error("из «новой» не должно быть перехода в «неявку»")
+	}
+}
+
+// TestRenderAuthTemplates исполняет страницы входа и «нет доступа» без БД.
+func TestRenderAuthTemplates(t *testing.T) {
+	s, err := New(Deps{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	var login bytes.Buffer
+	if err := s.tmpl.ExecuteTemplate(&login, "login", loginData{Next: "/", Error: "Неверный логин или пароль."}); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	if !strings.Contains(login.String(), "Вход") || !strings.Contains(login.String(), "Неверный") {
+		t.Error("страница входа не отрендерилась")
+	}
+
+	var forbidden bytes.Buffer
+	data := forbiddenData{page: pageForUser(&models.User{Login: "drv", Role: models.RoleDriver}, "Нет доступа", "")}
+	if err := s.tmpl.ExecuteTemplate(&forbidden, "forbidden", data); err != nil {
+		t.Fatalf("forbidden: %v", err)
+	}
+	if !strings.Contains(forbidden.String(), "Водитель") {
+		t.Error("страница «нет доступа» не показала роль")
 	}
 }
