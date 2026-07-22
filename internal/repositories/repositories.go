@@ -51,6 +51,20 @@ type DriverRepository interface {
 	SetActive(ctx context.Context, id int64, active bool) error
 }
 
+// UserRepository — доступ к учётным записям сотрудников.
+type UserRepository interface {
+	// Create сохраняет пользователя и возвращает его ID.
+	Create(ctx context.Context, u *models.User) (int64, error)
+	// GetByLogin возвращает пользователя по логину (для входа).
+	GetByLogin(ctx context.Context, login string) (*models.User, error)
+	// GetByID возвращает пользователя по ID (для восстановления сессии).
+	GetByID(ctx context.Context, id int64) (*models.User, error)
+	// List возвращает всех пользователей, по логину.
+	List(ctx context.Context) ([]models.User, error)
+	// SetActive включает/выключает учётную запись.
+	SetActive(ctx context.Context, id int64, active bool) error
+}
+
 // DispatchRepository — доступ к подачам (машина+водитель на рейс).
 type DispatchRepository interface {
 	// Create сохраняет подачу (по умолчанию planned) и возвращает её ID.

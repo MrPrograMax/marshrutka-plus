@@ -178,3 +178,25 @@ type Dispatch struct {
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }
+
+// Role — роль сотрудника (решение №18). Пассажир — не аккаунт, роли здесь нет.
+type Role string
+
+const (
+	RoleSuper    Role = "super"    // разработчик/админ: система, ключи API, любые аккаунты
+	RoleManager  Role = "manager"  // владелец: аналитика, диспетчерская, парк, операторы и водители
+	RoleOperator Role = "operator" // диспетчерская без аналитики и управления аккаунтами
+	RoleDriver   Role = "driver"   // свой манифест подачи (веха 3)
+)
+
+// User — учётная запись сотрудника. Пароль хранится только хэшем.
+type User struct {
+	ID           int64
+	Login        string
+	PasswordHash string // bcrypt-хэш; не логировать и не отдавать в шаблоны
+	Role         Role
+	Name         string
+	Active       bool
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}

@@ -33,6 +33,10 @@ build:
 run:
 	go run ./cmd
 
+## adduser: завести учётную запись (ARGS="-login=admin -role=super -name=Имя")
+adduser:
+	go run ./cmd/adduser $(ARGS)
+
 ## test: прогнать тесты
 test:
 	go test ./...
