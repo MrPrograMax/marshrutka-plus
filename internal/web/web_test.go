@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MrPrograMax/marshrutka-plus/internal/analytics"
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
 )
 
@@ -89,5 +90,32 @@ func TestRenderAuthTemplates(t *testing.T) {
 	}
 	if !strings.Contains(users.String(), "operator") || !strings.Contains(users.String(), "Отключить") {
 		t.Error("список учёток не отрендерился")
+	}
+}
+
+// TestRenderSummary исполняет страницу сводки владельца без БД.
+func TestRenderSummary(t *testing.T) {
+	s, err := New(Deps{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	day := time.Date(2026, 7, 21, 0, 0, 0, 0, time.UTC)
+	sum := &analytics.Summary{
+		From:   day,
+		To:     day,
+		Counts: analytics.StatusCounts{Total: 5, Completed: 2, RejectedNoSeats: 1, NoShow: 1, New: 1, Seats: 9},
+		Fill:   analytics.FillStats{Dispatches: 1, Assigned: 2, Capacity: 8},
+		ByDay:  []analytics.DayStat{{Date: day, Total: 4, Completed: 1, Rejected: 1, NoShow: 1}},
+		ByHour: []analytics.HourStat{{Hour: 7, Total: 4}},
+	}
+	var buf bytes.Buffer
+	data := summaryData{page: pageForUser(&models.User{Login: "owner", Role: models.RoleManager}, "Сводка", "summary"), S: sum, FromISO: "2026-07-21", ToISO: "2026-07-21"}
+	if err := s.tmpl.ExecuteTemplate(&buf, "summary", data); err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	out := buf.String()
+	// Доля отказов = 1/(2+1) = 33.3%; заполняемость = 2/8 = 25%.
+	if !strings.Contains(out, "Доля отказов") || !strings.Contains(out, "33.3") || !strings.Contains(out, "25%") {
+		t.Error("сводка не показала ключевые числа")
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/MrPrograMax/marshrutka-plus/internal/analytics"
 	"github.com/MrPrograMax/marshrutka-plus/internal/config"
 	"github.com/MrPrograMax/marshrutka-plus/internal/repositories"
 	"github.com/MrPrograMax/marshrutka-plus/internal/services"
@@ -66,6 +67,7 @@ func run(cfg config.Config) error {
 			Booking:       services.NewBookingService(bookings),
 			Dispatch:      services.NewDispatchService(dispatches, bookings),
 			Auth:          services.NewAuthService(users),
+			Analytics:     analytics.New(db),
 			SessionTTL:    cfg.SessionTTL,
 			SecureCookies: cfg.SecureCookies,
 		})

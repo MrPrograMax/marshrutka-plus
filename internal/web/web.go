@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/MrPrograMax/marshrutka-plus/internal/analytics"
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
 	"github.com/MrPrograMax/marshrutka-plus/internal/repositories"
 	"github.com/MrPrograMax/marshrutka-plus/internal/services"
@@ -39,6 +40,7 @@ type Deps struct {
 	Booking    *services.BookingService
 	Dispatch   *services.DispatchService
 	Auth       *services.AuthService
+	Analytics  *analytics.Service
 
 	SessionTTL    time.Duration // время жизни сессии
 	SecureCookies bool          // Secure на куки сессии (true за TLS-прокси)
@@ -65,11 +67,12 @@ func New(d Deps) (*Server, error) {
 	return &Server{d: d, tmpl: tmpl, sessions: newSessionStore(ttl), secureCookies: d.SecureCookies}, nil
 }
 
-// Роли доступа: диспетчерская — оператор и выше; парк и учётки — менеджер и выше.
+// Роли доступа: диспетчерская — оператор и выше; парк, учётки и сводка — менеджер и выше.
 var (
 	dispatchRoles   = []models.Role{models.RoleOperator, models.RoleManager, models.RoleSuper}
 	fleetRoles      = []models.Role{models.RoleManager, models.RoleSuper}
 	userManageRoles = []models.Role{models.RoleManager, models.RoleSuper}
+	analyticsRoles  = []models.Role{models.RoleManager, models.RoleSuper}
 )
 
 // Register монтирует маршруты панели на mux. Всё, кроме входа и статики,
@@ -103,6 +106,9 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /users", s.guard(userManageRoles, s.createUser))
 	mux.HandleFunc("POST /users/{id}/active", s.guard(userManageRoles, s.toggleUser))
 	mux.HandleFunc("POST /users/{id}/password", s.guard(userManageRoles, s.resetUserPassword))
+
+	// Сводка владельца — менеджер/супер.
+	mux.HandleFunc("GET /summary", s.guard(analyticsRoles, s.summary))
 }
 
 type page struct {
@@ -117,6 +123,9 @@ func (p page) CanFleet() bool { return hasRole(p.UserRole, fleetRoles) }
 
 // CanManageUsers сообщает шаблону, показывать ли раздел «Сотрудники» (менеджер и выше).
 func (p page) CanManageUsers() bool { return hasRole(p.UserRole, userManageRoles) }
+
+// CanAnalytics сообщает шаблону, показывать ли раздел «Сводка» (менеджер и выше).
+func (p page) CanAnalytics() bool { return hasRole(p.UserRole, analyticsRoles) }
 
 // pageForUser собирает шапку страницы с данными вошедшего пользователя.
 func pageForUser(u *models.User, title, nav string) page {

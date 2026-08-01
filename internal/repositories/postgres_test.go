@@ -25,11 +25,34 @@ func testDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
+	lockIntegrationTests(t, db)
 	if _, err := db.Exec("TRUNCATE flights, bookings, dispatches, vehicles, drivers, users RESTART IDENTITY CASCADE"); err != nil {
 		t.Fatalf("truncate: %v (миграции применены?)", err)
 	}
 	return db
+}
+
+// integrationLockKey сериализует интеграционные тесты разных пакетов над общей БД.
+// Ключ должен совпадать во всех пакетах, которые чистят общие таблицы.
+const integrationLockKey = 918273
+
+// lockIntegrationTests берёт advisory-lock на выделенном соединении на время теста.
+// Без него параллельные (go test ./...) TRUNCATE из разных пакетов ловят дедлок.
+func lockIntegrationTests(t *testing.T, db *sql.DB) {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatalf("lock conn: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock($1)", integrationLockKey); err != nil {
+		t.Fatalf("advisory lock: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = conn.ExecContext(ctx, "SELECT pg_advisory_unlock($1)", integrationLockKey)
+		_ = conn.Close()
+		_ = db.Close()
+	})
 }
 
 func sampleFlight() *models.Flight {

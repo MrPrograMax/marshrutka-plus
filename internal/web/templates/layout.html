@@ -76,6 +76,11 @@
   .mini-input{font:inherit;font-size:12px;border:1px solid var(--border);border-radius:8px;padding:5px 8px;background:var(--surface-2);color:var(--ink);max-width:140px}
   .mini-input:focus{outline:2px solid var(--accent);outline-offset:1px}
   .actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;align-items:center}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:1px;background:var(--border)}
+  .stat{background:var(--surface);padding:14px 16px}
+  .stat .v{font-size:22px;font-weight:750;letter-spacing:-.01em}
+  .stat .v.good{color:var(--good)}.stat .v.crit{color:var(--crit)}.stat .v.warn{color:var(--warn)}
+  .stat .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-top:2px}
   .err{color:var(--crit);font-size:13px;margin-bottom:12px}
   .note{font-size:12px;color:var(--muted);margin-top:6px}
   .empty{padding:34px 16px;text-align:center;color:var(--muted)}
@@ -99,6 +104,7 @@
     <a href="/" class="{{if eq .Nav "board"}}on{{end}}">Доска</a>
     <a href="/bookings/new" class="{{if eq .Nav "new"}}on{{end}}">Принять заявку</a>
     {{if .CanFleet}}<a href="/fleet" class="{{if eq .Nav "fleet"}}on{{end}}">Парк</a>{{end}}
+    {{if .CanAnalytics}}<a href="/summary" class="{{if eq .Nav "summary"}}on{{end}}">Сводка</a>{{end}}
     {{if .CanManageUsers}}<a href="/users" class="{{if eq .Nav "users"}}on{{end}}">Сотрудники</a>{{end}}
   </nav>
   <div class="spacer"></div>
