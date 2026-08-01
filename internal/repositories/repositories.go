@@ -88,4 +88,7 @@ type FlightRepository interface {
 	Get(ctx context.Context, id int64) (*models.Flight, error)
 	// ListByDate возвращает рейсы на дату, по времени прилёта.
 	ListByDate(ctx context.Context, date time.Time) ([]models.Flight, error)
+	// UpdateStatus обновляет статус и факт-времена рейса по ID (синк с табло).
+	// estimatedAt/arrivedAt == nil сбрасывают соответствующее поле в NULL.
+	UpdateStatus(ctx context.Context, id int64, status models.FlightStatus, estimatedAt, arrivedAt *time.Time) error
 }

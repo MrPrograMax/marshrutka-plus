@@ -18,6 +18,7 @@ import (
 
 	"github.com/MrPrograMax/marshrutka-plus/internal/analytics"
 	"github.com/MrPrograMax/marshrutka-plus/internal/config"
+	"github.com/MrPrograMax/marshrutka-plus/internal/flightstatus"
 	"github.com/MrPrograMax/marshrutka-plus/internal/repositories"
 	"github.com/MrPrograMax/marshrutka-plus/internal/services"
 	"github.com/MrPrograMax/marshrutka-plus/internal/web"
@@ -47,6 +48,9 @@ func run(cfg config.Config) error {
 		defer func() { _ = db.Close() }()
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz(db))
 
@@ -75,6 +79,11 @@ func run(cfg config.Config) error {
 			return err
 		}
 		panel.Register(mux)
+
+		// Опрос табло — только если задан BOARD_URL; иначе ручной режим (решение №17).
+		if cfg.BoardURL != "" {
+			startBoardPoller(ctx, flightstatus.NewNorilskBoard(cfg.BoardURL), flights, cfg.BoardInterval)
+		}
 	} else {
 		mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "БД не настроена: задайте DATABASE_URL", http.StatusServiceUnavailable)
@@ -86,9 +95,6 @@ func run(cfg config.Config) error {
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -108,6 +114,36 @@ func run(cfg config.Config) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+// startBoardPoller раз в interval подтягивает статусы рейсов с табло на рейсы дня.
+// Ошибки логируются, опрос продолжается — изящная деградация к ручному режиму
+// (решение №17). Останавливается вместе с ctx. ПД в логи не попадают.
+func startBoardPoller(ctx context.Context, board flightstatus.Board, flights repositories.FlightRepository, interval time.Duration) {
+	krat := time.FixedZone("KRAT", 7*3600)
+	sync := func() {
+		n, err := flightstatus.Sync(ctx, board, flights, time.Now().In(krat))
+		if err != nil {
+			slog.Warn("синк табло", "err", err)
+			return
+		}
+		if n > 0 {
+			slog.Info("синк табло", "обновлено", n)
+		}
+	}
+	go func() {
+		tick := time.NewTicker(interval)
+		defer tick.Stop()
+		sync() // первый прогон сразу, не дожидаясь тика
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				sync()
+			}
+		}
+	}()
 }
 
 // healthz отвечает 200, а при настроенной БД дополнительно пингует её.

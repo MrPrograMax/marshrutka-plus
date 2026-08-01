@@ -105,6 +105,41 @@ func TestFlightUpsertGet(t *testing.T) {
 	}
 }
 
+func TestFlightUpdateStatus(t *testing.T) {
+	db := testDB(t)
+	repo := NewPostgresFlightRepository(db)
+	ctx := context.Background()
+
+	id, err := repo.Upsert(ctx, sampleFlight())
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	// Задержка: статус delayed + новое ETA.
+	eta := time.Date(2026, 7, 21, 1, 30, 0, 0, time.UTC)
+	if err := repo.UpdateStatus(ctx, id, models.FlightDelayed, &eta, nil); err != nil {
+		t.Fatalf("update delayed: %v", err)
+	}
+	f, _ := repo.Get(ctx, id)
+	if f.Status != models.FlightDelayed || f.EstimatedAt == nil || !f.EstimatedAt.Equal(eta) || f.ArrivedAt != nil {
+		t.Fatalf("после задержки неверно: %+v", f)
+	}
+
+	// Прилетел: статус landed + факт посадки, ETA сброшено.
+	arr := time.Date(2026, 7, 21, 1, 35, 0, 0, time.UTC)
+	if err := repo.UpdateStatus(ctx, id, models.FlightLanded, nil, &arr); err != nil {
+		t.Fatalf("update landed: %v", err)
+	}
+	f, _ = repo.Get(ctx, id)
+	if f.Status != models.FlightLanded || f.ArrivedAt == nil || !f.ArrivedAt.Equal(arr) || f.EstimatedAt != nil {
+		t.Fatalf("после посадки неверно: %+v", f)
+	}
+
+	if err := repo.UpdateStatus(ctx, 999999, models.FlightLanded, nil, nil); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ожидался ErrNotFound, получено: %v", err)
+	}
+}
+
 func TestBookingLifecycle(t *testing.T) {
 	db := testDB(t)
 	flights := NewPostgresFlightRepository(db)

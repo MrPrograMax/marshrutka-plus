@@ -16,6 +16,8 @@ type Config struct {
 	LogLevel        slog.Level    // уровень логирования, LOG_LEVEL
 	SessionTTL      time.Duration // время жизни сессии оператора
 	SecureCookies   bool          // ставить Secure на куки сессии, APP_SECURE_COOKIES (true за TLS-прокси)
+	BoardURL        string        // URL AJAX-эндпоинта табло аэропорта, BOARD_URL (пусто — ручной режим)
+	BoardInterval   time.Duration // период опроса табло
 }
 
 // Load читает конфигурацию из окружения, подставляя значения по умолчанию.
@@ -28,6 +30,8 @@ func Load() Config {
 		LogLevel:        logLevel(env("LOG_LEVEL", "info")),
 		SessionTTL:      12 * time.Hour,
 		SecureCookies:   env("APP_SECURE_COOKIES", "") == "true",
+		BoardURL:        env("BOARD_URL", ""),
+		BoardInterval:   2 * time.Minute,
 	}
 }
 

@@ -228,6 +228,28 @@ func (r *PostgresFlightRepository) Upsert(ctx context.Context, f *models.Flight)
 	return id, nil
 }
 
+// UpdateStatus обновляет статус и факт-времена рейса по ID.
+func (r *PostgresFlightRepository) UpdateStatus(ctx context.Context, id int64, status models.FlightStatus, estimatedAt, arrivedAt *time.Time) error {
+	query, args, err := builder.Update("flights").
+		Set("status", status).
+		Set("estimated_at", estimatedAt).
+		Set("arrived_at", arrivedAt).
+		Set("updated_at", sq.Expr("now()")).
+		Where(sq.Eq{"id": id}).
+		ToSql()
+	if err != nil {
+		return err
+	}
+	res, err := r.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("update flight status: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (r *PostgresFlightRepository) Get(ctx context.Context, id int64) (*models.Flight, error) {
 	query, args, err := builder.Select(flightColumns...).From("flights").Where(sq.Eq{"id": id}).ToSql()
 	if err != nil {
