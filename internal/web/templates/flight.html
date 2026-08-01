@@ -75,7 +75,7 @@
   {{if .Regions}}
     {{range .Regions}}
       <div class="region-h">{{.Name}}</div>
-      {{range .Items}}{{template "booking-row" (row . $.Options)}}{{end}}
+      {{range .Items}}{{template "booking-row" (row . $.Options (index $.Notes .ID))}}{{end}}
     {{end}}
   {{else}}
     <div class="empty">Заявок на рейс пока нет.<br><a href="/bookings/new">Принять заявку</a></div>

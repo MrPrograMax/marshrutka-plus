@@ -148,6 +148,12 @@
       <button class="btn sm ghost" type="submit">→ {{bkRu .}}</button>
     </form>
     {{end}}
+    {{with .Notify}}
+    <span class="badge {{notifyCls .Status}}" title="уведомление «подана»">{{notifyChanRu .Channel}}: {{notifyStatusRu .Status}}{{if gt .Attempts 0}} · попыток {{.Attempts}}{{end}}</span>
+    <form method="post" action="/notifications/{{.ID}}/retry" style="display:inline">
+      <button class="btn sm ghost" type="submit" title="повторить уведомление">↻</button>
+    </form>
+    {{end}}
   </div>
 </div>
 {{end}}

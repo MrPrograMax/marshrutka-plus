@@ -100,6 +100,26 @@ func (s *Service) ScheduleForDispatch(ctx context.Context, dispatchID int64) (in
 	return created, nil
 }
 
+// Retry перезапускает каскад уведомления с первого канала прямо сейчас —
+// ручная «дозвонка» оператором. Планировщик подхватит на следующем тике.
+func (s *Service) Retry(ctx context.Context, id int64) error {
+	n, err := s.notes.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	b, err := s.bookings.Get(ctx, n.BookingID)
+	if err != nil {
+		return err
+	}
+	n.Channel = firstChannel(b.Channel)
+	n.Status = models.NotifyPending
+	n.Attempts = 0
+	n.ScheduledAt = s.now()
+	n.DeliveredAt = nil
+	n.LastError = ""
+	return s.notes.Update(ctx, n)
+}
+
 // Tick обрабатывает партию созревших уведомлений: отправляет и продвигает каскад.
 // Ошибка по одному уведомлению логируется (без ПД) и не рушит партию.
 func (s *Service) Tick(ctx context.Context) (int, error) {

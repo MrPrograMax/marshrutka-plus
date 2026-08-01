@@ -96,6 +96,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /bookings/{id}/dispatch", s.guard(dispatchRoles, s.assignBooking))
 	mux.HandleFunc("POST /flights/{id}/dispatches", s.guard(dispatchRoles, s.createDispatch))
 	mux.HandleFunc("POST /dispatches/{id}/status", s.guard(dispatchRoles, s.changeDispatchStatus))
+	mux.HandleFunc("POST /notifications/{id}/retry", s.guard(dispatchRoles, s.retryNotification))
 
 	// Управление парком — менеджер/супер.
 	mux.HandleFunc("GET /fleet", s.guard(fleetRoles, s.fleet))
@@ -191,20 +192,23 @@ type dispatchView struct {
 	Assigned int // сумма мест распределённых заявок
 }
 
-// bookingRow — данные строки заявки: сама заявка и подачи рейса для распределения.
+// bookingRow — данные строки заявки: сама заявка, подачи рейса для распределения
+// и статус доставки уведомления «подана» (nil, если не планировалось).
 type bookingRow struct {
 	B          models.Booking
 	Dispatches []dispatchOption
+	Notify     *models.Notification
 }
 
 type flightData struct {
 	page
 	F             models.Flight
 	Regions       []regionGroup
-	Dispatches    []dispatchView   // блок подач рейса
-	Options       []dispatchOption // подачи-варианты для распределения заявок
-	AvailVehicles []models.Vehicle // активные машины, ещё не поданные на рейс
-	Drivers       []models.Driver  // активные водители
+	Dispatches    []dispatchView                 // блок подач рейса
+	Options       []dispatchOption               // подачи-варианты для распределения заявок
+	AvailVehicles []models.Vehicle               // активные машины, ещё не поданные на рейс
+	Drivers       []models.Driver                // активные водители
+	Notes         map[int64]*models.Notification // статус доставки по booking_id
 }
 
 type newData struct {
@@ -281,7 +285,27 @@ func (s *Server) flightDetail(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "подачи рейса", err)
 		return
 	}
+	data.Notes = s.notesByFlight(r, id)
 	s.render(w, "flight", data)
+}
+
+// notesByFlight собирает статус доставки уведомлений по booking_id (последнее
+// уведомление на бронь). nil, если модуль уведомлений не подключён.
+func (s *Server) notesByFlight(r *http.Request, flightID int64) map[int64]*models.Notification {
+	if s.d.Notifications == nil {
+		return nil
+	}
+	list, err := s.d.Notifications.ListByFlight(r.Context(), flightID)
+	if err != nil {
+		slog.Warn("статус доставки", "flight", flightID, "err", err)
+		return nil
+	}
+	out := make(map[int64]*models.Notification, len(list))
+	for i := range list {
+		n := list[i]
+		out[n.BookingID] = &n // список по возрастанию id → остаётся последнее
+	}
+	return out
 }
 
 // fillDispatchData дополняет карточку рейса подачами: раскрывает машины и
@@ -460,7 +484,11 @@ func (s *Server) changeStatus(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			updated = b
 		}
-		s.render(w, "booking-row", bookingRow{B: *updated, Dispatches: s.dispatchOptions(r, updated.FlightID)})
+		s.render(w, "booking-row", bookingRow{
+			B:          *updated,
+			Dispatches: s.dispatchOptions(r, updated.FlightID),
+			Notify:     s.notesByFlight(r, updated.FlightID)[updated.ID],
+		})
 		return
 	}
 	// Без JS — обычный редирект на карточку рейса.
@@ -493,6 +521,36 @@ func (s *Server) assignBooking(w http.ResponseWriter, r *http.Request) {
 		if err := s.d.Dispatch.Assign(r.Context(), id, dispatchID); err != nil {
 			slog.Warn("распределение заявки отклонено", "booking", id, "dispatch", dispatchID, "err", err)
 		}
+	}
+	http.Redirect(w, r, "/flights/"+strconv.FormatInt(b.FlightID, 10), http.StatusSeeOther)
+}
+
+// retryNotification повторно арминует уведомление (оператор «добивает тишину»,
+// решение №4): каскад стартует заново, планировщик подхватит на следующем тике.
+func (s *Server) retryNotification(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	n, err := s.d.Notifications.Get(r.Context(), id)
+	if errors.Is(err, repositories.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		s.fail(w, "уведомление", err)
+		return
+	}
+	if s.d.Notify != nil {
+		if err := s.d.Notify.Retry(r.Context(), id); err != nil {
+			slog.Warn("повтор уведомления отклонён", "notification", id, "err", err)
+		}
+	}
+	b, err := s.d.Bookings.Get(r.Context(), n.BookingID)
+	if err != nil {
+		s.fail(w, "заявка уведомления", err)
+		return
 	}
 	http.Redirect(w, r, "/flights/"+strconv.FormatInt(b.FlightID, 10), http.StatusSeeOther)
 }
@@ -698,8 +756,13 @@ func funcs() template.FuncMap {
 		"dispCls":      dispatchStatusCls,
 		"regionRu":     regionRu,
 		"roleRu":       roleRu,
-		"row":          func(b models.Booking, opts []dispatchOption) bookingRow { return bookingRow{B: b, Dispatches: opts} },
-		"isAssigned":   func(cur *int64, id int64) bool { return cur != nil && *cur == id },
+		"row": func(b models.Booking, opts []dispatchOption, note *models.Notification) bookingRow {
+			return bookingRow{B: b, Dispatches: opts, Notify: note}
+		},
+		"isAssigned":     func(cur *int64, id int64) bool { return cur != nil && *cur == id },
+		"notifyStatusRu": notifyStatusRu,
+		"notifyCls":      notifyStatusCls,
+		"notifyChanRu":   notifyChannelRu,
 	}
 }
 
@@ -821,4 +884,44 @@ func roleRu(r models.Role) string {
 		return "Водитель"
 	}
 	return string(r)
+}
+
+func notifyStatusRu(s models.NotificationStatus) string {
+	switch s {
+	case models.NotifyPending:
+		return "в очереди"
+	case models.NotifySent:
+		return "отправлено"
+	case models.NotifyDelivered:
+		return "доставлено"
+	case models.NotifyFailed:
+		return "не доставлено"
+	}
+	return string(s)
+}
+
+func notifyStatusCls(s models.NotificationStatus) string {
+	switch s {
+	case models.NotifyPending:
+		return "b-info"
+	case models.NotifySent:
+		return "b-warn"
+	case models.NotifyDelivered:
+		return "b-good"
+	case models.NotifyFailed:
+		return "b-crit"
+	}
+	return ""
+}
+
+func notifyChannelRu(c models.NotificationChannel) string {
+	switch c {
+	case models.NotifyBot:
+		return "чат"
+	case models.NotifyRobocall:
+		return "звонок"
+	case models.NotifySMS:
+		return "SMS"
+	}
+	return string(c)
 }
