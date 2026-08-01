@@ -19,6 +19,8 @@ import (
 	"github.com/MrPrograMax/marshrutka-plus/internal/analytics"
 	"github.com/MrPrograMax/marshrutka-plus/internal/config"
 	"github.com/MrPrograMax/marshrutka-plus/internal/flightstatus"
+	"github.com/MrPrograMax/marshrutka-plus/internal/models"
+	"github.com/MrPrograMax/marshrutka-plus/internal/notify"
 	"github.com/MrPrograMax/marshrutka-plus/internal/repositories"
 	"github.com/MrPrograMax/marshrutka-plus/internal/services"
 	"github.com/MrPrograMax/marshrutka-plus/internal/web"
@@ -61,6 +63,8 @@ func run(cfg config.Config) error {
 		drivers := repositories.NewPostgresDriverRepository(db)
 		dispatches := repositories.NewPostgresDispatchRepository(db)
 		users := repositories.NewPostgresUserRepository(db)
+		notifications := repositories.NewPostgresNotificationRepository(db)
+		notifier := notify.NewService(notifications, bookings, dispatches, vehicles, flights, stubSenders(), notifyConfig(cfg))
 		panel, err := web.New(web.Deps{
 			Flights:       flights,
 			Bookings:      bookings,
@@ -68,10 +72,12 @@ func run(cfg config.Config) error {
 			Drivers:       drivers,
 			Dispatches:    dispatches,
 			Users:         users,
+			Notifications: notifications,
 			Booking:       services.NewBookingService(bookings),
 			Dispatch:      services.NewDispatchService(dispatches, bookings),
 			Auth:          services.NewAuthService(users),
 			Analytics:     analytics.New(db),
+			Notify:        notifier,
 			SessionTTL:    cfg.SessionTTL,
 			SecureCookies: cfg.SecureCookies,
 		})
@@ -84,6 +90,8 @@ func run(cfg config.Config) error {
 		if cfg.BoardURL != "" {
 			startBoardPoller(ctx, flightstatus.NewNorilskBoard(cfg.BoardURL), flights, cfg.BoardInterval)
 		}
+		// Планировщик каскада «подана» (решения №3, №19).
+		startNotifyScheduler(ctx, notifier, cfg.NotifyTick)
 	} else {
 		mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "БД не настроена: задайте DATABASE_URL", http.StatusServiceUnavailable)
@@ -141,6 +149,44 @@ func startBoardPoller(ctx context.Context, board flightstatus.Board, flights rep
 				return
 			case <-tick.C:
 				sync()
+			}
+		}
+	}()
+}
+
+// stubSenders — заглушки каналов уведомлений (реальные адаптеры — по ключам заказчика).
+// По умолчанию «доставлено»: каскад завершается на первом канале.
+func stubSenders() map[models.NotificationChannel]notify.Sender {
+	return map[models.NotificationChannel]notify.Sender{
+		models.NotifyBot:      notify.LogSender{Channel: "bot", Result: notify.Delivered},
+		models.NotifyRobocall: notify.LogSender{Channel: "robocall", Result: notify.Delivered},
+		models.NotifySMS:      notify.LogSender{Channel: "sms", Result: notify.Delivered},
+	}
+}
+
+// notifyConfig собирает параметры каскада из конфига приложения.
+func notifyConfig(cfg config.Config) notify.Config {
+	c := notify.DefaultConfig()
+	c.Buffer = cfg.NotifyBuffer
+	return c
+}
+
+// startNotifyScheduler раз в interval обрабатывает созревшие уведомления «подана».
+// Останавливается вместе с ctx; ошибки логируются, ПД в логи не попадают.
+func startNotifyScheduler(ctx context.Context, svc *notify.Service, interval time.Duration) {
+	go func() {
+		tick := time.NewTicker(interval)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if n, err := svc.Tick(ctx); err != nil {
+					slog.Warn("планировщик уведомлений", "err", err)
+				} else if n > 0 {
+					slog.Info("уведомления обработаны", "n", n)
+				}
 			}
 		}
 	}()

@@ -18,6 +18,8 @@ type Config struct {
 	SecureCookies   bool          // ставить Secure на куки сессии, APP_SECURE_COOKIES (true за TLS-прокси)
 	BoardURL        string        // URL AJAX-эндпоинта табло аэропорта, BOARD_URL (пусто — ручной режим)
 	BoardInterval   time.Duration // период опроса табло
+	NotifyBuffer    time.Duration // задержка каскада «подана» после факта посадки, APP_NOTIFY_BUFFER
+	NotifyTick      time.Duration // период планировщика уведомлений
 }
 
 // Load читает конфигурацию из окружения, подставляя значения по умолчанию.
@@ -32,7 +34,19 @@ func Load() Config {
 		SecureCookies:   env("APP_SECURE_COOKIES", "") == "true",
 		BoardURL:        env("BOARD_URL", ""),
 		BoardInterval:   2 * time.Minute,
+		NotifyBuffer:    envDuration("APP_NOTIFY_BUFFER", 5*time.Minute),
+		NotifyTick:      envDuration("APP_NOTIFY_TICK", 30*time.Second),
 	}
+}
+
+// envDuration читает длительность (например «5m», «30s»); при ошибке — def.
+func envDuration(key string, def time.Duration) time.Duration {
+	if v := os.Getenv(key); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
+		}
+	}
+	return def
 }
 
 func env(key, def string) string {

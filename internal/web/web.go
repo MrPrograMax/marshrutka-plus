@@ -13,6 +13,7 @@ import (
 
 	"github.com/MrPrograMax/marshrutka-plus/internal/analytics"
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
+	"github.com/MrPrograMax/marshrutka-plus/internal/notify"
 	"github.com/MrPrograMax/marshrutka-plus/internal/repositories"
 	"github.com/MrPrograMax/marshrutka-plus/internal/services"
 )
@@ -31,16 +32,18 @@ var regionOrder = []models.Region{models.RegionKayerkan, models.RegionCenter, mo
 
 // Deps — зависимости панели: репозитории для чтения и сервисы для мутаций.
 type Deps struct {
-	Flights    repositories.FlightRepository
-	Bookings   repositories.BookingRepository
-	Vehicles   repositories.VehicleRepository
-	Drivers    repositories.DriverRepository
-	Dispatches repositories.DispatchRepository
-	Users      repositories.UserRepository
-	Booking    *services.BookingService
-	Dispatch   *services.DispatchService
-	Auth       *services.AuthService
-	Analytics  *analytics.Service
+	Flights       repositories.FlightRepository
+	Bookings      repositories.BookingRepository
+	Vehicles      repositories.VehicleRepository
+	Drivers       repositories.DriverRepository
+	Dispatches    repositories.DispatchRepository
+	Users         repositories.UserRepository
+	Notifications repositories.NotificationRepository
+	Booking       *services.BookingService
+	Dispatch      *services.DispatchService
+	Auth          *services.AuthService
+	Analytics     *analytics.Service
+	Notify        *notify.Service
 
 	SessionTTL    time.Duration // время жизни сессии
 	SecureCookies bool          // Secure на куки сессии (true за TLS-прокси)
@@ -596,8 +599,16 @@ func (s *Server) changeDispatchStatus(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "подача", err)
 		return
 	}
-	if err := s.d.Dispatch.SetStatus(r.Context(), id, models.DispatchStatus(r.FormValue("status"))); err != nil {
+	newStatus := models.DispatchStatus(r.FormValue("status"))
+	if err := s.d.Dispatch.SetStatus(r.Context(), id, newStatus); err != nil {
 		slog.Warn("смена статуса подачи отклонена", "dispatch", id, "err", err)
+	} else if newStatus == models.DispatchDispatched && s.d.Notify != nil {
+		// Машина подъехала → планируем каскад «подана» пассажирам этой подачи.
+		if n, err := s.d.Notify.ScheduleForDispatch(r.Context(), id); err != nil {
+			slog.Warn("планирование уведомлений", "dispatch", id, "err", err)
+		} else if n > 0 {
+			slog.Info("запланированы уведомления «подана»", "dispatch", id, "n", n)
+		}
 	}
 	http.Redirect(w, r, "/flights/"+strconv.FormatInt(d.FlightID, 10), http.StatusSeeOther)
 }
