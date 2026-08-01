@@ -7,8 +7,39 @@ import (
 	"time"
 
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
-	"github.com/MrPrograMax/marshrutka-plus/internal/repositories"
 )
+
+// Узкие интерфейсы на стороне потребителя — Service требует от репозиториев
+// только эти методы (интерфейс определяет потребитель, а не хранилище).
+
+// notificationStore — хранилище уведомлений, нужное каскаду.
+type notificationStore interface {
+	Create(ctx context.Context, n *models.Notification) (id int64, created bool, err error)
+	Get(ctx context.Context, id int64) (*models.Notification, error)
+	ListDue(ctx context.Context, at time.Time, limit int) ([]models.Notification, error)
+	Update(ctx context.Context, n *models.Notification) error
+}
+
+// bookingReader — чтение заявок: одна и все заявки рейса.
+type bookingReader interface {
+	Get(ctx context.Context, id int64) (*models.Booking, error)
+	ListByFlight(ctx context.Context, flightID int64) ([]models.Booking, error)
+}
+
+// dispatchReader — чтение подачи (рейс, машина, водитель).
+type dispatchReader interface {
+	Get(ctx context.Context, id int64) (*models.Dispatch, error)
+}
+
+// vehicleReader — чтение машины (для номера в тексте уведомления).
+type vehicleReader interface {
+	Get(ctx context.Context, id int64) (*models.Vehicle, error)
+}
+
+// flightReader — чтение рейса (факт посадки для буфера).
+type flightReader interface {
+	Get(ctx context.Context, id int64) (*models.Flight, error)
+}
 
 // Config — параметры каскада. Буфер — «не раньше факта посадки + буфер» (решение №4).
 type Config struct {
@@ -25,11 +56,11 @@ func DefaultConfig() Config {
 
 // Service — планирование и обработка каскада уведомлений «подана».
 type Service struct {
-	notes      repositories.NotificationRepository
-	bookings   repositories.BookingRepository
-	dispatches repositories.DispatchRepository
-	vehicles   repositories.VehicleRepository
-	flights    repositories.FlightRepository
+	notes      notificationStore
+	bookings   bookingReader
+	dispatches dispatchReader
+	vehicles   vehicleReader
+	flights    flightReader
 	senders    map[models.NotificationChannel]Sender
 	cfg        Config
 	now        func() time.Time
@@ -37,11 +68,11 @@ type Service struct {
 
 // NewService создаёт сервис каскада. senders — адаптеры каналов по имени.
 func NewService(
-	notes repositories.NotificationRepository,
-	bookings repositories.BookingRepository,
-	dispatches repositories.DispatchRepository,
-	vehicles repositories.VehicleRepository,
-	flights repositories.FlightRepository,
+	notes notificationStore,
+	bookings bookingReader,
+	dispatches dispatchReader,
+	vehicles vehicleReader,
+	flights flightReader,
 	senders map[models.NotificationChannel]Sender,
 	cfg Config,
 ) *Service {

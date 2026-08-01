@@ -6,20 +6,32 @@ import (
 	"time"
 
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
-	"github.com/MrPrograMax/marshrutka-plus/internal/repositories"
 )
+
+// dispatchRepository — что DispatchService требует от хранилища подач.
+type dispatchRepository interface {
+	Create(ctx context.Context, d *models.Dispatch) (int64, error)
+	Get(ctx context.Context, id int64) (*models.Dispatch, error)
+	UpdateStatus(ctx context.Context, id int64, status models.DispatchStatus, dispatchedAt *time.Time) error
+}
+
+// bookingAssigner — единственное, что DispatchService требует от заявок:
+// распределить/снять распределение.
+type bookingAssigner interface {
+	Assign(ctx context.Context, id int64, dispatchID *int64) error
+}
 
 // DispatchService — операции над подачами: создание, переходы статуса и
 // распределение заявок. Допустимость переходов проверяется здесь поверх
 // конечного автомата из models; целостность «подача того же рейса» — составным
 // FK в БД (см. BookingRepository.Assign).
 type DispatchService struct {
-	dispatches repositories.DispatchRepository
-	bookings   repositories.BookingRepository
+	dispatches dispatchRepository
+	bookings   bookingAssigner
 }
 
 // NewDispatchService создаёт сервис подач.
-func NewDispatchService(dispatches repositories.DispatchRepository, bookings repositories.BookingRepository) *DispatchService {
+func NewDispatchService(dispatches dispatchRepository, bookings bookingAssigner) *DispatchService {
 	return &DispatchService{dispatches: dispatches, bookings: bookings}
 }
 

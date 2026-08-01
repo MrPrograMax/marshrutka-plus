@@ -18,15 +18,22 @@ var ErrInvalidCredentials = errors.New("неверные учётные данн
 // MinPasswordLen — минимальная длина пароля при заведении учётки и сбросе.
 const MinPasswordLen = 6
 
+// userRepository — что AuthService требует от хранилища учёток.
+type userRepository interface {
+	GetByLogin(ctx context.Context, login string) (*models.User, error)
+	Create(ctx context.Context, u *models.User) (int64, error)
+	UpdatePasswordHash(ctx context.Context, id int64, hash string) error
+}
+
 // AuthService — аутентификация и провижн учётных записей (решение №18).
 type AuthService struct {
-	users     repositories.UserRepository
+	users     userRepository
 	cost      int
 	dummyHash []byte // для сверки при отсутствии пользователя — выравнивает время ответа
 }
 
 // NewAuthService создаёт сервис аутентификации.
-func NewAuthService(users repositories.UserRepository) *AuthService {
+func NewAuthService(users userRepository) *AuthService {
 	// Ошибку игнорируем: bcrypt на валидном cost не падает; dummyHash нужен лишь
 	// для постоянного времени сравнения, не для проверки.
 	dummy, _ := bcrypt.GenerateFromPassword([]byte("x"), bcrypt.DefaultCost)

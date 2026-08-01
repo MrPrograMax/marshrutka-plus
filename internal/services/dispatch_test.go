@@ -8,8 +8,8 @@ import (
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
 )
 
-// fakeDispatchRepo — минимальная подмена DispatchRepository для проверки FSM
-// без БД: хранит одну подачу и запоминает аргументы последнего UpdateStatus.
+// fakeDispatchRepo — минимальная подмена узкого dispatchRepository для проверки
+// FSM без БД: хранит одну подачу и запоминает аргументы последнего UpdateStatus.
 type fakeDispatchRepo struct {
 	cur          models.Dispatch
 	gotStatus    models.DispatchStatus
@@ -21,9 +21,6 @@ func (f *fakeDispatchRepo) Create(context.Context, *models.Dispatch) (int64, err
 func (f *fakeDispatchRepo) Get(context.Context, int64) (*models.Dispatch, error) {
 	d := f.cur
 	return &d, nil
-}
-func (f *fakeDispatchRepo) ListByFlight(context.Context, int64) ([]models.Dispatch, error) {
-	return nil, nil
 }
 func (f *fakeDispatchRepo) UpdateStatus(_ context.Context, _ int64, status models.DispatchStatus, dispatchedAt *time.Time) error {
 	f.updateCalled = true

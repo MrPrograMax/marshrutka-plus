@@ -10,8 +10,9 @@ import (
 	"github.com/MrPrograMax/marshrutka-plus/internal/repositories"
 )
 
-// fakeUserRepo — подмена UserRepository в памяти. Create проставляет active=true,
-// повторяя DEFAULT из схемы.
+// fakeUserRepo — подмена узкого userRepository в памяти (плюс SetActive для
+// проверки входа отключённой учётки). Create проставляет active=true, повторяя
+// DEFAULT из схемы.
 type fakeUserRepo struct {
 	byID    map[int64]*models.User
 	byLogin map[string]*models.User
@@ -42,23 +43,6 @@ func (f *fakeUserRepo) GetByLogin(_ context.Context, login string) (*models.User
 	}
 	cp := *u
 	return &cp, nil
-}
-
-func (f *fakeUserRepo) GetByID(_ context.Context, id int64) (*models.User, error) {
-	u, ok := f.byID[id]
-	if !ok {
-		return nil, repositories.ErrNotFound
-	}
-	cp := *u
-	return &cp, nil
-}
-
-func (f *fakeUserRepo) List(context.Context) ([]models.User, error) {
-	out := make([]models.User, 0, len(f.byID))
-	for _, u := range f.byID {
-		out = append(out, *u)
-	}
-	return out, nil
 }
 
 func (f *fakeUserRepo) SetActive(_ context.Context, id int64, active bool) error {
