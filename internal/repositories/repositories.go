@@ -67,6 +67,22 @@ type UserRepository interface {
 	UpdatePasswordHash(ctx context.Context, id int64, hash string) error
 }
 
+// NotificationRepository — доступ к уведомлениям «подана».
+type NotificationRepository interface {
+	// Create создаёт уведомление идемпотентно (UNIQUE(booking_id, dispatch_id)).
+	// created == false, если запись уже была: планирование не дублируется.
+	Create(ctx context.Context, n *models.Notification) (id int64, created bool, err error)
+	// Get возвращает уведомление по ID.
+	Get(ctx context.Context, id int64) (*models.Notification, error)
+	// ListDue возвращает созревшие уведомления (незавершённые, scheduled_at <= at),
+	// по времени, не более limit — очередь планировщика.
+	ListDue(ctx context.Context, at time.Time, limit int) ([]models.Notification, error)
+	// Update сохраняет состояние каскада (канал, статус, попытки, времена, ошибку).
+	Update(ctx context.Context, n *models.Notification) error
+	// ListByFlight возвращает уведомления всех броней рейса (для показа доставки оператору).
+	ListByFlight(ctx context.Context, flightID int64) ([]models.Notification, error)
+}
+
 // DispatchRepository — доступ к подачам (машина+водитель на рейс).
 type DispatchRepository interface {
 	// Create сохраняет подачу (по умолчанию planned) и возвращает её ID.

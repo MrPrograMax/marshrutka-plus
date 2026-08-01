@@ -26,7 +26,7 @@ func testDB(t *testing.T) *sql.DB {
 		t.Fatalf("open db: %v", err)
 	}
 	lockIntegrationTests(t, db)
-	if _, err := db.Exec("TRUNCATE flights, bookings, dispatches, vehicles, drivers, users RESTART IDENTITY CASCADE"); err != nil {
+	if _, err := db.Exec("TRUNCATE flights, bookings, dispatches, vehicles, drivers, users, notifications RESTART IDENTITY CASCADE"); err != nil {
 		t.Fatalf("truncate: %v (миграции применены?)", err)
 	}
 	return db

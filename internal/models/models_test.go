@@ -59,3 +59,33 @@ func TestDispatchStatusTransitions(t *testing.T) {
 		}
 	}
 }
+
+// Переходы доставки уведомления: pending → sent → delivered | failed;
+// повтор/эскалация возвращают в pending; delivered/failed — терминальные.
+func TestNotificationStatusTransitions(t *testing.T) {
+	allowed := []struct{ from, to NotificationStatus }{
+		{NotifyPending, NotifySent},
+		{NotifyPending, NotifyDelivered},
+		{NotifyPending, NotifyFailed},
+		{NotifySent, NotifyDelivered},
+		{NotifySent, NotifyFailed},
+		{NotifySent, NotifyPending}, // назначен повтор
+	}
+	for _, c := range allowed {
+		if !c.from.CanTransitionTo(c.to) {
+			t.Errorf("переход %s → %s должен быть разрешён", c.from, c.to)
+		}
+	}
+
+	rejected := []struct{ from, to NotificationStatus }{
+		{NotifyDelivered, NotifyPending}, // терминальный
+		{NotifyDelivered, NotifySent},    // терминальный
+		{NotifyFailed, NotifyPending},    // терминальный
+		{NotifyPending, NotifyPending},   // не переход
+	}
+	for _, c := range rejected {
+		if c.from.CanTransitionTo(c.to) {
+			t.Errorf("переход %s → %s должен быть запрещён", c.from, c.to)
+		}
+	}
+}

@@ -200,3 +200,61 @@ type User struct {
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }
+
+// NotificationChannel — канал доставки уведомления «подана» (решение №3).
+type NotificationChannel string
+
+const (
+	NotifyBot      NotificationChannel = "bot"      // чат бота, 0 ₽ (бронь из мини-аппа)
+	NotifyRobocall NotificationChannel = "robocall" // робозвонок
+	NotifySMS      NotificationChannel = "sms"      // SMS — последний рубеж
+)
+
+// NotificationStatus — статус доставки уведомления.
+type NotificationStatus string
+
+const (
+	NotifyPending   NotificationStatus = "pending"   // запланировано, ждёт времени/попытки
+	NotifySent      NotificationStatus = "sent"      // отправлено в канал, ждём подтверждения
+	NotifyDelivered NotificationStatus = "delivered" // доставлено (терминал, успех)
+	NotifyFailed    NotificationStatus = "failed"    // каналы исчерпаны (терминал, неуспех)
+)
+
+// allowedNotifyTransitions — конечный автомат доставки уведомления:
+//
+//	pending → sent → delivered | failed
+//
+// Повтор недозвона и эскалация канала оставляют статус pending с новым
+// scheduled_at (см. планировщик). Delivered и failed — терминальные.
+var allowedNotifyTransitions = map[NotificationStatus][]NotificationStatus{
+	NotifyPending:   {NotifySent, NotifyDelivered, NotifyFailed},
+	NotifySent:      {NotifyDelivered, NotifyFailed, NotifyPending},
+	NotifyDelivered: {},
+	NotifyFailed:    {},
+}
+
+// CanTransitionTo сообщает, допустим ли переход статуса уведомления в next.
+func (s NotificationStatus) CanTransitionTo(next NotificationStatus) bool {
+	for _, allowed := range allowedNotifyTransitions[s] {
+		if allowed == next {
+			return true
+		}
+	}
+	return false
+}
+
+// Notification — уведомление «подана» по одной броне в рамках подачи.
+// ПД не хранит: телефон/адрес берутся из связанной брони при отправке.
+type Notification struct {
+	ID          int64
+	BookingID   int64
+	DispatchID  int64
+	Channel     NotificationChannel
+	Status      NotificationStatus
+	Attempts    int
+	ScheduledAt time.Time
+	DeliveredAt *time.Time
+	LastError   string // диагностика последней осечки; без ПД
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
