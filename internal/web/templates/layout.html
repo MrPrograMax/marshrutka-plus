@@ -1,10 +1,4 @@
-{{define "layout-head"}}<!doctype html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} · Маршрутка Плюс</title>
-<style>
+{{define "styles"}}<style>
   :root {
     --bg:#eef1f5; --surface:#fff; --surface-2:#f5f8fb; --ink:#16202b; --ink-2:#4a5866;
     --muted:#7c8a99; --border:#dbe2ea; --accent:#2c6e9e; --accent-ink:#fff;
@@ -33,6 +27,7 @@
   .nav a.on{background:var(--surface);color:var(--ink);box-shadow:var(--shadow)}
   .nav a:hover{text-decoration:none}
   .spacer{flex:1}
+  .who{display:flex;align-items:center;gap:10px;font-size:12px}
   main{max-width:1000px;margin:0 auto;padding:22px 20px 60px}
   .screen-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:14px}
   .screen-head .sub{color:var(--muted);font-size:13px}
@@ -54,6 +49,7 @@
   .btn{font:inherit;font-weight:600;font-size:13px;cursor:pointer;padding:8px 14px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);display:inline-flex;align-items:center;gap:7px}
   .btn.ghost{background:var(--surface);color:var(--ink);border-color:var(--border)}
   .btn.sm{padding:5px 10px;font-size:12px}
+  .btn.block{width:100%;justify-content:center;padding:10px 14px}
   .btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .region-h{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:16px 16px 6px;display:flex;align-items:center;gap:8px}
   .region-h::after{content:"";flex:1;height:1px;background:var(--border)}
@@ -61,6 +57,9 @@
   .pax .addr{font-weight:600}
   .pax .meta{font-size:12px;color:var(--muted)}
   .pax .right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+  .assign{display:inline-flex;gap:6px;align-items:center}
+  .assign select{font:inherit;font-size:12px;border:1px solid var(--border);border-radius:8px;padding:5px 8px;background:var(--surface-2);color:var(--ink);max-width:170px}
+  .assign select:focus{outline:2px solid var(--accent);outline-offset:1px}
   .times{display:flex;gap:20px;flex-wrap:wrap;padding:14px 16px}
   .times .t-l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
   .times .t-v{font-size:16px;font-weight:700}
@@ -69,10 +68,34 @@
   .field input,.field select{font:inherit;font-size:14px;border:1px solid var(--border);border-radius:8px;padding:9px 11px;background:var(--surface-2);color:var(--ink)}
   .field input:focus,.field select:focus{outline:2px solid var(--accent);outline-offset:1px}
   .row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+  @media (max-width:760px){.grid2{grid-template-columns:1fr}}
+  .add-form,.dispatch-form{display:flex;gap:10px;align-items:end;flex-wrap:wrap;padding:14px 16px;border-top:1px solid var(--border)}
+  .add-form .field input,.dispatch-form .field select{font:inherit;font-size:14px;border:1px solid var(--border);border-radius:8px;padding:9px 11px;background:var(--surface-2);color:var(--ink)}
+  .add-form .field input:focus,.dispatch-form .field select:focus{outline:2px solid var(--accent);outline-offset:1px}
+  .mini-input{font:inherit;font-size:12px;border:1px solid var(--border);border-radius:8px;padding:5px 8px;background:var(--surface-2);color:var(--ink);max-width:140px}
+  .mini-input:focus{outline:2px solid var(--accent);outline-offset:1px}
+  .actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;align-items:center}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:1px;background:var(--border)}
+  .stat{background:var(--surface);padding:14px 16px}
+  .stat .v{font-size:22px;font-weight:750;letter-spacing:-.01em}
+  .stat .v.good{color:var(--good)}.stat .v.crit{color:var(--crit)}.stat .v.warn{color:var(--warn)}
+  .stat .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-top:2px}
   .err{color:var(--crit);font-size:13px;margin-bottom:12px}
   .note{font-size:12px;color:var(--muted);margin-top:6px}
   .empty{padding:34px 16px;text-align:center;color:var(--muted)}
-</style>
+  .auth-wrap{min-height:100vh;display:grid;place-items:center;padding:20px}
+  .auth-card{width:100%;max-width:360px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);padding:24px}
+  .auth-brand{display:flex;align-items:center;gap:10px;margin-bottom:18px;font-weight:700}
+</style>{{end}}
+
+{{define "layout-head"}}<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Маршрутка Плюс</title>
+{{template "styles"}}
 </head>
 <body>
 <div class="topbar">
@@ -80,9 +103,15 @@
   <nav class="nav">
     <a href="/" class="{{if eq .Nav "board"}}on{{end}}">Доска</a>
     <a href="/bookings/new" class="{{if eq .Nav "new"}}on{{end}}">Принять заявку</a>
+    {{if .CanFleet}}<a href="/fleet" class="{{if eq .Nav "fleet"}}on{{end}}">Парк</a>{{end}}
+    {{if .CanAnalytics}}<a href="/summary" class="{{if eq .Nav "summary"}}on{{end}}">Сводка</a>{{end}}
+    {{if .CanManageUsers}}<a href="/users" class="{{if eq .Nav "users"}}on{{end}}">Сотрудники</a>{{end}}
   </nav>
   <div class="spacer"></div>
-  <div class="dim" style="font-size:12px">Оператор · смена</div>
+  <div class="who">
+    {{if .UserName}}<span class="dim">{{.UserName}} · {{roleRu .UserRole}}</span>
+    <form method="post" action="/logout" style="display:inline"><button class="btn sm ghost" type="submit">Выйти</button></form>{{end}}
+  </div>
 </div>
 <main>
 {{end}}
@@ -95,19 +124,34 @@
 {{end}}
 
 {{define "booking-row"}}
-<div class="pax" id="booking-{{.ID}}">
+<div class="pax" id="booking-{{.B.ID}}">
   <div>
-    <div class="addr">{{.DropoffAddr}}</div>
-    <div class="meta num">{{.Phone}} · {{.Seats}} мест{{if .AcceptedBy}} · принял: {{.AcceptedBy}}{{end}}</div>
+    <div class="addr">{{.B.DropoffAddr}}</div>
+    <div class="meta num">{{.B.Phone}} · {{.B.Seats}} мест{{if .B.AcceptedBy}} · принял: {{.B.AcceptedBy}}{{end}}</div>
   </div>
   <div class="right">
-    <span class="badge {{bkCls .Status}}">{{bkRu .Status}}</span>
-    {{range .Status.NextStatuses}}
-    <form method="post" action="/bookings/{{$.ID}}/status"
-          hx-post="/bookings/{{$.ID}}/status" hx-target="#booking-{{$.ID}}" hx-swap="outerHTML"
+    {{if and .Dispatches (bkAssignable .B.Status)}}
+    <form method="post" action="/bookings/{{.B.ID}}/dispatch" class="assign">
+      <select name="dispatch_id" onchange="this.form.submit()">
+        <option value="">— не в машине —</option>
+        {{range .Dispatches}}<option value="{{.ID}}"{{if isAssigned $.B.DispatchID .ID}} selected{{end}}>{{.Label}}</option>{{end}}
+      </select>
+      <noscript><button class="btn sm ghost" type="submit">ок</button></noscript>
+    </form>
+    {{end}}
+    <span class="badge {{bkCls .B.Status}}">{{bkRu .B.Status}}</span>
+    {{range .B.Status.NextStatuses}}
+    <form method="post" action="/bookings/{{$.B.ID}}/status"
+          hx-post="/bookings/{{$.B.ID}}/status" hx-target="#booking-{{$.B.ID}}" hx-swap="outerHTML"
           style="display:inline">
       <input type="hidden" name="status" value="{{.}}">
       <button class="btn sm ghost" type="submit">→ {{bkRu .}}</button>
+    </form>
+    {{end}}
+    {{with .Notify}}
+    <span class="badge {{notifyCls .Status}}" title="уведомление «подана»">{{notifyChanRu .Channel}}: {{notifyStatusRu .Status}}{{if gt .Attempts 0}} · попыток {{.Attempts}}{{end}}</span>
+    <form method="post" action="/notifications/{{.ID}}/retry" style="display:inline">
+      <button class="btn sm ghost" type="submit" title="повторить уведомление">↻</button>
     </form>
     {{end}}
   </div>

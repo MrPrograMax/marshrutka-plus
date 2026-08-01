@@ -25,11 +25,34 @@ func testDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.Exec("TRUNCATE flights, bookings, dispatches, vehicles, drivers RESTART IDENTITY CASCADE"); err != nil {
+	lockIntegrationTests(t, db)
+	if _, err := db.Exec("TRUNCATE flights, bookings, dispatches, vehicles, drivers, users, notifications RESTART IDENTITY CASCADE"); err != nil {
 		t.Fatalf("truncate: %v (миграции применены?)", err)
 	}
 	return db
+}
+
+// integrationLockKey сериализует интеграционные тесты разных пакетов над общей БД.
+// Ключ должен совпадать во всех пакетах, которые чистят общие таблицы.
+const integrationLockKey = 918273
+
+// lockIntegrationTests берёт advisory-lock на выделенном соединении на время теста.
+// Без него параллельные (go test ./...) TRUNCATE из разных пакетов ловят дедлок.
+func lockIntegrationTests(t *testing.T, db *sql.DB) {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatalf("lock conn: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock($1)", integrationLockKey); err != nil {
+		t.Fatalf("advisory lock: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = conn.ExecContext(ctx, "SELECT pg_advisory_unlock($1)", integrationLockKey)
+		_ = conn.Close()
+		_ = db.Close()
+	})
 }
 
 func sampleFlight() *models.Flight {
@@ -78,6 +101,41 @@ func TestFlightUpsertGet(t *testing.T) {
 	}
 
 	if _, err := repo.Get(ctx, 999999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ожидался ErrNotFound, получено: %v", err)
+	}
+}
+
+func TestFlightUpdateStatus(t *testing.T) {
+	db := testDB(t)
+	repo := NewPostgresFlightRepository(db)
+	ctx := context.Background()
+
+	id, err := repo.Upsert(ctx, sampleFlight())
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	// Задержка: статус delayed + новое ETA.
+	eta := time.Date(2026, 7, 21, 1, 30, 0, 0, time.UTC)
+	if err := repo.UpdateStatus(ctx, id, models.FlightDelayed, &eta, nil); err != nil {
+		t.Fatalf("update delayed: %v", err)
+	}
+	f, _ := repo.Get(ctx, id)
+	if f.Status != models.FlightDelayed || f.EstimatedAt == nil || !f.EstimatedAt.Equal(eta) || f.ArrivedAt != nil {
+		t.Fatalf("после задержки неверно: %+v", f)
+	}
+
+	// Прилетел: статус landed + факт посадки, ETA сброшено.
+	arr := time.Date(2026, 7, 21, 1, 35, 0, 0, time.UTC)
+	if err := repo.UpdateStatus(ctx, id, models.FlightLanded, nil, &arr); err != nil {
+		t.Fatalf("update landed: %v", err)
+	}
+	f, _ = repo.Get(ctx, id)
+	if f.Status != models.FlightLanded || f.ArrivedAt == nil || !f.ArrivedAt.Equal(arr) || f.EstimatedAt != nil {
+		t.Fatalf("после посадки неверно: %+v", f)
+	}
+
+	if err := repo.UpdateStatus(ctx, 999999, models.FlightLanded, nil, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("ожидался ErrNotFound, получено: %v", err)
 	}
 }

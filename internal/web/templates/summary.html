@@ -1,0 +1,76 @@
+{{define "summary"}}
+{{template "layout-head" .}}
+<div class="screen-head"><h1>Сводка</h1><span class="sub">{{flDate .S.From}} — {{flDate .S.To}}</span></div>
+
+<form method="get" action="/summary" class="add-form" style="border:0;padding:0 0 16px">
+  <div class="field" style="margin:0"><label>С даты</label><input type="date" name="from" value="{{.FromISO}}"></div>
+  <div class="field" style="margin:0"><label>По дату</label><input type="date" name="to" value="{{.ToISO}}"></div>
+  <button class="btn" type="submit">Показать</button>
+</form>
+
+<div class="card" style="margin-bottom:16px">
+  <div class="card-h"><h2>Спрос</h2><span class="dim">заявки за период; спрос = выполнено + отказы</span></div>
+  <div class="stats">
+    <div class="stat"><div class="v num">{{.S.Counts.Total}}</div><div class="l">Заявок всего</div></div>
+    <div class="stat"><div class="v num good">{{.S.Counts.Completed}}</div><div class="l">Выполнено</div></div>
+    <div class="stat"><div class="v num crit">{{.S.Counts.RejectedNoSeats}}</div><div class="l">Отказ · нет мест</div></div>
+    <div class="stat"><div class="v num warn">{{.S.Counts.NoShow}}</div><div class="l">Неявки</div></div>
+    <div class="stat"><div class="v num">{{printf "%.1f" .S.Counts.RefusalRate}}%</div><div class="l">Доля отказов</div></div>
+    <div class="stat"><div class="v num">{{.S.Counts.Seats}}</div><div class="l">Мест запрошено</div></div>
+  </div>
+</div>
+
+<div class="card" style="margin-bottom:16px">
+  <div class="card-h"><h2>Заполняемость машин</h2><span class="dim">поданные машины за период</span></div>
+  <div class="stats">
+    <div class="stat"><div class="v num">{{.S.Fill.Dispatches}}</div><div class="l">Подач</div></div>
+    <div class="stat"><div class="v num">{{.S.Fill.Assigned}}</div><div class="l">Распределено мест</div></div>
+    <div class="stat"><div class="v num">{{.S.Fill.Capacity}}</div><div class="l">Вместимость</div></div>
+    <div class="stat"><div class="v num">{{.S.Fill.Percent}}%</div><div class="l">Заполнено</div></div>
+  </div>
+</div>
+
+<div class="grid2">
+  <div class="card">
+    <div class="card-h"><h2>По дням</h2></div>
+    <div class="twrap">
+      <table>
+        <thead><tr><th>Дата</th><th class="r">Заявки</th><th class="r">Вып.</th><th class="r">Отказы</th><th class="r">Неявки</th></tr></thead>
+        <tbody>
+        {{range .S.ByDay}}
+          <tr>
+            <td class="flt">{{flDate .Date}}</td>
+            <td class="r num">{{.Total}}</td>
+            <td class="r num">{{.Completed}}</td>
+            <td class="r num">{{.Rejected}}</td>
+            <td class="r num">{{.NoShow}}</td>
+          </tr>
+        {{else}}
+          <tr><td colspan="5" class="dim" style="padding:16px">Нет заявок за период.</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-h"><h2>Пики по часам</h2><span class="dim">час прилёта, местное</span></div>
+    <div class="twrap">
+      <table>
+        <thead><tr><th>Час</th><th class="r">Заявки</th></tr></thead>
+        <tbody>
+        {{range .S.ByHour}}
+          <tr>
+            <td class="flt num">{{printf "%02d:00" .Hour}}</td>
+            <td class="r num">{{.Total}}</td>
+          </tr>
+        {{else}}
+          <tr><td colspan="2" class="dim" style="padding:16px">Нет данных за период.</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{{template "layout-foot" .}}
+{{end}}

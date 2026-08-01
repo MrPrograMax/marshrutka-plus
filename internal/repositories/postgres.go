@@ -101,6 +101,27 @@ func (r *PostgresBookingRepository) UpdateStatus(ctx context.Context, id int64, 
 	return nil
 }
 
+// Assign распределяет заявку в подачу; dispatchID == nil снимает распределение.
+// Составной FK (dispatch_id, flight_id) в БД отклонит подачу чужого рейса.
+func (r *PostgresBookingRepository) Assign(ctx context.Context, id int64, dispatchID *int64) error {
+	query, args, err := builder.Update("bookings").
+		Set("dispatch_id", dispatchID).
+		Set("updated_at", sq.Expr("now()")).
+		Where(sq.Eq{"id": id}).
+		ToSql()
+	if err != nil {
+		return err
+	}
+	res, err := r.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("assign booking: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (r *PostgresBookingRepository) ListByFlight(ctx context.Context, flightID int64) ([]models.Booking, error) {
 	query, args, err := builder.Select(bookingColumns...).From("bookings").
 		Where(sq.Eq{"flight_id": flightID}).OrderBy("id").ToSql()
@@ -205,6 +226,28 @@ func (r *PostgresFlightRepository) Upsert(ctx context.Context, f *models.Flight)
 		return 0, fmt.Errorf("upsert flight: %w", err)
 	}
 	return id, nil
+}
+
+// UpdateStatus обновляет статус и факт-времена рейса по ID.
+func (r *PostgresFlightRepository) UpdateStatus(ctx context.Context, id int64, status models.FlightStatus, estimatedAt, arrivedAt *time.Time) error {
+	query, args, err := builder.Update("flights").
+		Set("status", status).
+		Set("estimated_at", estimatedAt).
+		Set("arrived_at", arrivedAt).
+		Set("updated_at", sq.Expr("now()")).
+		Where(sq.Eq{"id": id}).
+		ToSql()
+	if err != nil {
+		return err
+	}
+	res, err := r.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("update flight status: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (r *PostgresFlightRepository) Get(ctx context.Context, id int64) (*models.Flight, error) {

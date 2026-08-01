@@ -6,17 +6,24 @@ import (
 	"fmt"
 
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
-	"github.com/MrPrograMax/marshrutka-plus/internal/repositories"
 )
+
+// bookingRepository — что BookingService требует от хранилища заявок.
+// Узкий интерфейс на стороне потребителя (только используемые методы): мок
+// генерируется здесь же, зависимость не тянет весь контракт репозитория.
+type bookingRepository interface {
+	Get(ctx context.Context, id int64) (*models.Booking, error)
+	UpdateStatus(ctx context.Context, id int64, status models.BookingStatus) error
+}
 
 // BookingService — операции над заявками. Допустимость переходов статусов
 // проверяется здесь поверх конечного автомата из models.
 type BookingService struct {
-	bookings repositories.BookingRepository
+	bookings bookingRepository
 }
 
 // NewBookingService создаёт сервис заявок.
-func NewBookingService(bookings repositories.BookingRepository) *BookingService {
+func NewBookingService(bookings bookingRepository) *BookingService {
 	return &BookingService{bookings: bookings}
 }
 

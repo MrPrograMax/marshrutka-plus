@@ -26,7 +26,7 @@
     </div>
     <div class="field"><label>Телефон</label><input name="phone" placeholder="+7 999 000 00 00" value="{{.Phone}}" required></div>
     <div class="field"><label>Адрес высадки</label><input name="dropoff" placeholder="Ленинский пр., 26" value="{{.Dropoff}}" required></div>
-    <div class="field"><label>Кто принял</label><input name="accepted_by" value="{{.AcceptedBy}}"></div>
+    {{if .AcceptedBy}}<div class="note" style="margin:0 0 12px">Принимает: <b>{{.AcceptedBy}}</b></div>{{end}}
     <button class="btn" type="submit">Сохранить заявку</button>
   </form>
 </div>

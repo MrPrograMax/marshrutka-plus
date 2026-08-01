@@ -1,0 +1,53 @@
+{{define "users"}}
+{{template "layout-head" .}}
+<div class="screen-head"><h1>Сотрудники</h1><span class="sub">учётные записи и доступ</span></div>
+{{if .Error}}<div class="err">{{.Error}}</div>{{end}}
+<div class="card">
+  <div class="card-h"><h2>Учётки</h2><span class="dim num">{{len .Users}}</span></div>
+  <div class="twrap">
+    <table>
+      <thead><tr><th>Логин</th><th>Имя</th><th>Роль</th><th>Статус</th><th></th></tr></thead>
+      <tbody>
+      {{range .Users}}
+        <tr>
+          <td class="flt">{{.U.Login}}{{if .IsSelf}} <span class="dim">(вы)</span>{{end}}</td>
+          <td>{{if .U.Name}}{{.U.Name}}{{else}}<span class="dim">—</span>{{end}}</td>
+          <td>{{roleRu .U.Role}}</td>
+          <td>{{if .U.Active}}<span class="badge b-good">активен</span>{{else}}<span class="badge">отключён</span>{{end}}</td>
+          <td class="r">
+            <div class="actions">
+              {{if .CanResetPw}}
+              <form method="post" action="/users/{{.U.ID}}/password" class="assign">
+                <input type="password" name="password" class="mini-input" placeholder="новый пароль" minlength="6" required>
+                <button class="btn sm ghost" type="submit">Сбросить</button>
+              </form>
+              {{end}}
+              {{if .CanToggle}}
+              <form method="post" action="/users/{{.U.ID}}/active">
+                <input type="hidden" name="active" value="{{if .U.Active}}false{{else}}true{{end}}">
+                <button class="btn sm ghost" type="submit">{{if .U.Active}}Отключить{{else}}Включить{{end}}</button>
+              </form>
+              {{end}}
+            </div>
+          </td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+
+  {{if .AssignableRoles}}
+  <form method="post" action="/users" class="add-form">
+    <div class="field" style="margin:0"><label>Логин</label><input name="login" required></div>
+    <div class="field" style="margin:0"><label>Имя</label><input name="name" placeholder="Иванов И."></div>
+    <div class="field" style="margin:0"><label>Роль</label>
+      <select name="role" required>{{range .AssignableRoles}}<option value="{{.Value}}">{{.Label}}</option>{{end}}</select>
+    </div>
+    <div class="field" style="margin:0"><label>Пароль</label><input type="password" name="password" minlength="6" required></div>
+    <button class="btn" type="submit">Завести</button>
+  </form>
+  {{end}}
+</div>
+<p class="note">Супер заводит любые роли, менеджер — операторов и водителей. Саморегистрации нет; пароль выдаётся сотруднику.</p>
+{{template "layout-foot" .}}
+{{end}}

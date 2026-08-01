@@ -138,6 +138,35 @@ const (
 	DispatchCancelled  DispatchStatus = "cancelled"
 )
 
+// allowedDispatchTransitions описывает конечный автомат статусов подачи:
+//
+//	запланирована → подана → завершена | отменена
+//
+// Переход в «подана» означает, что машина подъехала (решение №19): тогда же
+// проставляется dispatched_at и позже запускается каскад уведомлений «подана».
+// Отмена возможна из запланированной и поданной; завершена и отменена — терминальные.
+var allowedDispatchTransitions = map[DispatchStatus][]DispatchStatus{
+	DispatchPlanned:    {DispatchDispatched, DispatchCancelled},
+	DispatchDispatched: {DispatchCompleted, DispatchCancelled},
+	DispatchCompleted:  {},
+	DispatchCancelled:  {},
+}
+
+// CanTransitionTo сообщает, допустим ли переход из текущего статуса подачи в next.
+func (s DispatchStatus) CanTransitionTo(next DispatchStatus) bool {
+	for _, allowed := range allowedDispatchTransitions[s] {
+		if allowed == next {
+			return true
+		}
+	}
+	return false
+}
+
+// NextStatuses возвращает статусы, в которые допустим переход из s (для кнопок в UI).
+func (s DispatchStatus) NextStatuses() []DispatchStatus {
+	return allowedDispatchTransitions[s]
+}
+
 // Dispatch — подача: машина и водитель на рейс. Один прилёт обслуживают несколько подач.
 type Dispatch struct {
 	ID           int64
@@ -148,4 +177,84 @@ type Dispatch struct {
 	DispatchedAt *time.Time // машина подъехала → каскад «подана»; nil, пока не подана
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+}
+
+// Role — роль сотрудника (решение №18). Пассажир — не аккаунт, роли здесь нет.
+type Role string
+
+const (
+	RoleSuper    Role = "super"    // разработчик/админ: система, ключи API, любые аккаунты
+	RoleManager  Role = "manager"  // владелец: аналитика, диспетчерская, парк, операторы и водители
+	RoleOperator Role = "operator" // диспетчерская без аналитики и управления аккаунтами
+	RoleDriver   Role = "driver"   // свой манифест подачи (веха 3)
+)
+
+// User — учётная запись сотрудника. Пароль хранится только хэшем.
+type User struct {
+	ID           int64
+	Login        string
+	PasswordHash string // bcrypt-хэш; не логировать и не отдавать в шаблоны
+	Role         Role
+	Name         string
+	Active       bool
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+// NotificationChannel — канал доставки уведомления «подана» (решение №3).
+type NotificationChannel string
+
+const (
+	NotifyBot      NotificationChannel = "bot"      // чат бота, 0 ₽ (бронь из мини-аппа)
+	NotifyRobocall NotificationChannel = "robocall" // робозвонок
+	NotifySMS      NotificationChannel = "sms"      // SMS — последний рубеж
+)
+
+// NotificationStatus — статус доставки уведомления.
+type NotificationStatus string
+
+const (
+	NotifyPending   NotificationStatus = "pending"   // запланировано, ждёт времени/попытки
+	NotifySent      NotificationStatus = "sent"      // отправлено в канал, ждём подтверждения
+	NotifyDelivered NotificationStatus = "delivered" // доставлено (терминал, успех)
+	NotifyFailed    NotificationStatus = "failed"    // каналы исчерпаны (терминал, неуспех)
+)
+
+// allowedNotifyTransitions — конечный автомат доставки уведомления:
+//
+//	pending → sent → delivered | failed
+//
+// Повтор недозвона и эскалация канала оставляют статус pending с новым
+// scheduled_at (см. планировщик). Delivered и failed — терминальные.
+var allowedNotifyTransitions = map[NotificationStatus][]NotificationStatus{
+	NotifyPending:   {NotifySent, NotifyDelivered, NotifyFailed},
+	NotifySent:      {NotifyDelivered, NotifyFailed, NotifyPending},
+	NotifyDelivered: {},
+	NotifyFailed:    {},
+}
+
+// CanTransitionTo сообщает, допустим ли переход статуса уведомления в next.
+func (s NotificationStatus) CanTransitionTo(next NotificationStatus) bool {
+	for _, allowed := range allowedNotifyTransitions[s] {
+		if allowed == next {
+			return true
+		}
+	}
+	return false
+}
+
+// Notification — уведомление «подана» по одной броне в рамках подачи.
+// ПД не хранит: телефон/адрес берутся из связанной брони при отправке.
+type Notification struct {
+	ID          int64
+	BookingID   int64
+	DispatchID  int64
+	Channel     NotificationChannel
+	Status      NotificationStatus
+	Attempts    int
+	ScheduledAt time.Time
+	DeliveredAt *time.Time
+	LastError   string // диагностика последней осечки; без ПД
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
