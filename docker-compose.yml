@@ -1,6 +1,9 @@
-# Локальное окружение: app + PostgreSQL (см. CLAUDE.md).
-# В продакшене перед app встаёт Caddy (авто-TLS) — добавляется отдельным
-# compose-override на деплое, здесь его нет намеренно, чтобы локальный запуск был проще.
+# Локальное окружение одной командой: БД → миграции → супер-пользователь → app.
+# `make up` (или `docker compose up --build`) поднимает всё; app на http://localhost:8080.
+# В продакшене перед app встаёт Caddy (авто-TLS) отдельным compose-override — здесь его
+# намеренно нет, чтобы локальный запуск был проще.
+
+x-db-url: &db-url "postgres://marshrutka:marshrutka@db:5432/marshrutka?sslmode=disable"
 
 services:
   db:
@@ -19,19 +22,47 @@ services:
       timeout: 5s
       retries: 5
 
+  # Одноразовый прогон миграций (goose) — стартует после готовности БД.
+  migrate:
+    build:
+      context: .
+      target: migrate
+    environment:
+      GOOSE_DRIVER: postgres
+      GOOSE_DBSTRING: *db-url
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Dev-сид: супер-пользователь admin / admin12345 (идемпотентно, только для локалки).
+  seed:
+    build:
+      context: .
+      target: build
+    working_dir: /src
+    environment:
+      DATABASE_URL: *db-url
+      ADDUSER_PASSWORD: "admin12345"
+    command: ["sh", "-c", "go run ./cmd/adduser -login=admin -role=super -name=Админ || true"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   app:
     build: .
     environment:
       APP_ADDR: ":8080"
-      # Драйвер PostgreSQL пока не подключён — до его согласования app работает без БД.
-      # После добавления драйвера раскомментировать:
-      # DATABASE_URL: "postgres://marshrutka:marshrutka@db:5432/marshrutka?sslmode=disable"
+      DATABASE_URL: *db-url
       LOG_LEVEL: "info"
+      # Табло и уведомления — по умолчанию ручной режим/заглушки; раскомментировать при интеграции:
+      # BOARD_URL: "https://www.airport-norilsk.ru/local/components/airport/info/templates/.default/ajax.php"
     ports:
       - "8080:8080"
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      seed:
+        condition: service_completed_successfully
 
 volumes:
   pgdata:

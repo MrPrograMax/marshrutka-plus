@@ -19,7 +19,7 @@ export GOOSE_DBSTRING
 
 .PHONY: help build run test vet lint fmt tidy tools \
         migrate-up migrate-down migrate-status migrate-create migrate-reset guard-db \
-        docker-up docker-down clean
+        up down down-v clean
 
 ## help: показать список целей
 help:
@@ -29,7 +29,7 @@ help:
 build:
 	go build -trimpath -o $(BIN) ./cmd
 
-## run: запустить приложение локально
+## run: запустить только бинарь (нужен свой Postgres в DATABASE_URL; весь стек — make up)
 run:
 	go run ./cmd
 
@@ -91,13 +91,17 @@ migrate-create: $(GOOSE)
 guard-db:
 	@test -n "$(GOOSE_DBSTRING)" || { echo "DATABASE_URL не задан — он нужен для миграций"; exit 1; }
 
-## docker-up: поднять локальное окружение (app + PostgreSQL)
-docker-up:
-	docker compose up -d --build
+## up: поднять весь локальный стек (БД + миграции + сид admin + app на :8080)
+up:
+	docker compose up --build
 
-## docker-down: остановить локальное окружение
-docker-down:
+## down: остановить стек (данные БД сохраняются)
+down:
 	docker compose down
+
+## down-v: остановить стек и стереть данные БД (чистый старт)
+down-v:
+	docker compose down -v
 
 ## clean: удалить артефакты сборки
 clean:
