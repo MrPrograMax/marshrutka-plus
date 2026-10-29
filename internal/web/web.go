@@ -44,6 +44,7 @@ type Deps struct {
 	Auth          *services.AuthService
 	Analytics     *analytics.Service
 	Notify        *notify.Service
+	NotifyDemo    bool
 
 	SessionTTL    time.Duration // время жизни сессии
 	SecureCookies bool          // Secure на куки сессии (true за TLS-прокси)
@@ -116,10 +117,11 @@ func (s *Server) Register(mux *http.ServeMux) {
 }
 
 type page struct {
-	Title    string
-	Nav      string
-	UserName string
-	UserRole models.Role
+	Title              string
+	Nav                string
+	UserName           string
+	UserRole           models.Role
+	NotificationNotice string
 }
 
 // CanFleet сообщает шаблону, показывать ли раздел «Парк» (менеджер и выше).
@@ -147,7 +149,13 @@ func pageForUser(u *models.User, title, nav string) page {
 
 // page строит шапку для текущего запроса, беря пользователя из контекста.
 func (s *Server) page(r *http.Request, title, nav string) page {
-	return pageForUser(userFrom(r.Context()), title, nav)
+	p := pageForUser(userFrom(r.Context()), title, nav)
+	if s.d.Notify == nil {
+		p.NotificationNotice = "Звонки и сообщения отключены. Уведомляйте пассажиров вручную."
+	} else if s.d.NotifyDemo {
+		p.NotificationNotice = "Демонстрационный режим: звонки и сообщения не отправляются. Статусы доставки — учебные."
+	}
+	return p
 }
 
 // loginData — данные страницы входа.

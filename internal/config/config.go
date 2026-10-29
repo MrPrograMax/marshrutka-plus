@@ -20,6 +20,7 @@ type Config struct {
 	BoardInterval   time.Duration // период опроса табло
 	NotifyBuffer    time.Duration // задержка каскада «подана» после факта посадки, APP_NOTIFY_BUFFER
 	NotifyTick      time.Duration // период планировщика уведомлений
+	NotifyDemo      bool          // явно включённая демонстрация доставки без звонков/SMS
 }
 
 // Load читает конфигурацию из окружения, подставляя значения по умолчанию.
@@ -36,13 +37,14 @@ func Load() Config {
 		BoardInterval:   2 * time.Minute,
 		NotifyBuffer:    envDuration("APP_NOTIFY_BUFFER", 5*time.Minute),
 		NotifyTick:      envDuration("APP_NOTIFY_TICK", 30*time.Second),
+		NotifyDemo:      env("APP_NOTIFY_DEMO", "") == "true",
 	}
 }
 
 // envDuration читает длительность (например «5m», «30s»); при ошибке — def.
 func envDuration(key string, def time.Duration) time.Duration {
 	if v := os.Getenv(key); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			return d
 		}
 	}

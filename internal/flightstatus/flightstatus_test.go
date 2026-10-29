@@ -68,7 +68,7 @@ func TestSync(t *testing.T) {
 
 	// Прилетел → landed + факт посадки.
 	u1 := flights.updates[1]
-	if u1.status != models.FlightLanded || u1.arr == nil {
+	if u1.status != models.FlightLanded || u1.arr == nil || !u1.arr.Equal(now) {
 		t.Fatalf("рейс 1: ждём landed + arrived, получено %+v", u1)
 	}
 	// Задержка → delayed + ETA, факт посадки не проставлен.
@@ -78,5 +78,14 @@ func TestSync(t *testing.T) {
 	}
 	if _, ok := flights.updates[0]; ok {
 		t.Error("несуществующий рейс не должен обновляться")
+	}
+
+	// Повторное наблюдение не отодвигает время посадки и буфер уведомлений.
+	flights.day[0].ArrivedAt = u1.arr
+	if _, err := Sync(ctx, board, flights, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := flights.updates[1].arr; got == nil || !got.Equal(now) {
+		t.Fatalf("повторный опрос изменил время посадки: %v", got)
 	}
 }

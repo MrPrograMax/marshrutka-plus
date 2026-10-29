@@ -58,8 +58,14 @@ func Sync(ctx context.Context, board Board, flights repositories.FlightRepositor
 		}
 		var arrived *time.Time
 		if a.Status == models.FlightLanded {
-			arr := a.Scheduled
-			arrived = &arr
+			// Табло не отдаёт отдельного фактического времени посадки.
+			// Консервативно отсчитываем буфер с первого наблюдения «прилетел»,
+			// не от плана; следующие опросы это время не сдвигают.
+			arrived = f.ArrivedAt
+			if arrived == nil {
+				observed := now.UTC()
+				arrived = &observed
+			}
 		}
 		if err := flights.UpdateStatus(ctx, f.ID, a.Status, a.Estimated, arrived); err != nil {
 			return updated, err
