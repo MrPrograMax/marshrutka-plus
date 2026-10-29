@@ -1,12 +1,34 @@
 package flightstatus
 
 import (
+	"fmt"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
 )
+
+func TestEstimateDoesNotOverrideFinalStatus(t *testing.T) {
+	now := time.Date(2026, 7, 19, 8, 0, 0, 0, krat)
+	for _, tc := range []struct {
+		label string
+		want  models.FlightStatus
+	}{
+		{"Прилетел", models.FlightLanded},
+		{"Отменён", models.FlightCancelled},
+		{"Не прилетел", models.FlightDelayed},
+	} {
+		body := fmt.Sprintf(`<table><tr><td>%s</td><td>Y7 103</td><td>Москва</td><td>19 июля 07:25</td><td>19 июля 08:30</td></tr></table>`, tc.label)
+		arr, err := parseArrivals(body, now)
+		if err != nil || len(arr) != 1 {
+			t.Fatalf("parse: %v, rows=%d", err, len(arr))
+		}
+		if arr[0].Status != tc.want {
+			t.Errorf("%s с поздним ETA: got %s, want %s", tc.label, arr[0].Status, tc.want)
+		}
+	}
+}
 
 func TestParseArrivalsFixture(t *testing.T) {
 	body, err := os.ReadFile("testdata/board_arrivals.html")

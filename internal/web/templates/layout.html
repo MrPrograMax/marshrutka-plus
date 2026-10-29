@@ -114,6 +114,7 @@
   </div>
 </div>
 <main>
+{{if .NotificationNotice}}<div class="card" role="status" style="padding:12px 16px;margin-bottom:16px">{{.NotificationNotice}}</div>{{end}}
 {{end}}
 
 {{define "layout-foot"}}

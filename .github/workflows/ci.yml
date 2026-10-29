@@ -56,11 +56,32 @@ jobs:
         run: make build
 
   docker:
-    name: docker build
+    name: compose smoke test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
-      # Сборка образа — заодно живая проверка Dockerfile и базовых тегов.
-      - name: Build image
-        run: docker build -t marshrutka-plus:ci .
+      # Проверяем все build-targets, миграции, dev-учётку и готовность приложения.
+      - name: Start local stack
+        run: docker compose up --build -d --wait --wait-timeout 180
+
+      - name: Check application
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:8080/healthz
+          curl --fail --silent --show-error -o "$RUNNER_TEMP/login.html" http://127.0.0.1:8080/login
+          grep -q 'Вход в диспетчерскую' "$RUNNER_TEMP/login.html"
+          curl --fail --silent --show-error -c "$RUNNER_TEMP/session.cookies" \
+            --data 'login=admin&password=admin12345' http://127.0.0.1:8080/login
+          curl --fail --silent --show-error -L -b "$RUNNER_TEMP/session.cookies" \
+            -o "$RUNNER_TEMP/board.html" http://127.0.0.1:8080/
+          grep -q 'Доска прилётов' "$RUNNER_TEMP/board.html"
+          grep -q 'Звонки и сообщения отключены' "$RUNNER_TEMP/board.html"
+
+      - name: Compose diagnostics
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Stop local stack
+        if: always()
+        run: docker compose down -v

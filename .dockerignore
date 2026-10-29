@@ -1,6 +1,5 @@
 .git
 bin
-.env
+.env*
 *.md
 .claude
-migrations

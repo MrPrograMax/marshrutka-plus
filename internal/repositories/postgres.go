@@ -200,7 +200,8 @@ var flightColumns = []string{
 }
 
 // Upsert создаёт или обновляет рейс по natural key (airline, number, flight_date)
-// и возвращает его ID. Ключ неизменен, поэтому UPSERT попадает в ту же строку.
+// и возвращает его ID. У существующего рейса меняется только расписание:
+// статус, ETA и факт посадки обновляет UpdateStatus, а не приём новой заявки.
 func (r *PostgresFlightRepository) Upsert(ctx context.Context, f *models.Flight) (int64, error) {
 	status := f.Status
 	if status == "" {
@@ -211,9 +212,6 @@ func (r *PostgresFlightRepository) Upsert(ctx context.Context, f *models.Flight)
 		Values(f.YandexUID, f.Airline, f.Number, f.FlightDate, f.ScheduledAt, f.EstimatedAt, f.ArrivedAt, status).
 		Suffix(`ON CONFLICT (airline, number, flight_date) DO UPDATE SET
 			scheduled_at = EXCLUDED.scheduled_at,
-			estimated_at = EXCLUDED.estimated_at,
-			arrived_at   = EXCLUDED.arrived_at,
-			status       = EXCLUDED.status,
 			yandex_uid   = COALESCE(EXCLUDED.yandex_uid, flights.yandex_uid),
 			updated_at   = now()
 		RETURNING id`).

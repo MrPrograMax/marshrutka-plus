@@ -1,8 +1,6 @@
 // Command marshrutka-plus — HTTP-точка входа диспетчерской.
 //
-// Каркас: поднимает HTTP-сервер с graceful shutdown и health-проверкой.
-// Подключение к БД опционально — пока не согласован драйвер PostgreSQL
-// (первая зависимость на согласование, см. CLAUDE.md), приложение работает без неё.
+// Поднимает панель, фоновые задачи и HTTP-сервер с graceful shutdown.
 package main
 
 import (
@@ -39,7 +37,7 @@ func main() {
 }
 
 func run(cfg config.Config) error {
-	// db == nil, пока не задан DATABASE_URL и не подключён драйвер PostgreSQL.
+	// Без DATABASE_URL сервер отвечает 503, включая проверку готовности.
 	var db *sql.DB
 	if cfg.DatabaseURL != "" {
 		var err error
@@ -64,7 +62,11 @@ func run(cfg config.Config) error {
 		dispatches := repositories.NewPostgresDispatchRepository(db)
 		users := repositories.NewPostgresUserRepository(db)
 		notifications := repositories.NewPostgresNotificationRepository(db)
-		notifier := notify.NewService(notifications, bookings, dispatches, vehicles, flights, stubSenders(), notifyConfig(cfg))
+		var notifier *notify.Service
+		if cfg.NotifyDemo {
+			notifier = notify.NewService(notifications, bookings, dispatches, vehicles, flights, stubSenders(), notifyConfig(cfg))
+			slog.Warn("демонстрация уведомлений: звонки и сообщения не отправляются")
+		}
 		panel, err := web.New(web.Deps{
 			Flights:       flights,
 			Bookings:      bookings,
@@ -78,6 +80,7 @@ func run(cfg config.Config) error {
 			Auth:          services.NewAuthService(users),
 			Analytics:     analytics.New(db),
 			Notify:        notifier,
+			NotifyDemo:    cfg.NotifyDemo,
 			SessionTTL:    cfg.SessionTTL,
 			SecureCookies: cfg.SecureCookies,
 		})
@@ -91,7 +94,9 @@ func run(cfg config.Config) error {
 			startBoardPoller(ctx, flightstatus.NewNorilskBoard(cfg.BoardURL), flights, cfg.BoardInterval)
 		}
 		// Планировщик каскада «подана» (решения №3, №19).
-		startNotifyScheduler(ctx, notifier, cfg.NotifyTick)
+		if notifier != nil {
+			startNotifyScheduler(ctx, notifier, cfg.NotifyTick)
+		}
 	} else {
 		mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "БД не настроена: задайте DATABASE_URL", http.StatusServiceUnavailable)
@@ -155,7 +160,7 @@ func startBoardPoller(ctx context.Context, board flightstatus.Board, flights rep
 }
 
 // stubSenders — заглушки каналов уведомлений (реальные адаптеры — по ключам заказчика).
-// По умолчанию «доставлено»: каскад завершается на первом канале.
+// Только для APP_NOTIFY_DEMO=true: «доставлено» имитируется на первом канале.
 func stubSenders() map[models.NotificationChannel]notify.Sender {
 	return map[models.NotificationChannel]notify.Sender{
 		models.NotifyBot:      notify.LogSender{Channel: "bot", Result: notify.Delivered},
@@ -192,14 +197,18 @@ func startNotifyScheduler(ctx context.Context, svc *notify.Service, interval tim
 	}()
 }
 
-// healthz отвечает 200, а при настроенной БД дополнительно пингует её.
+// healthz отвечает 200 только при настроенной и доступной БД.
 func healthz(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if db != nil {
-			if err := db.PingContext(r.Context()); err != nil {
-				http.Error(w, "db unavailable", http.StatusServiceUnavailable)
-				return
-			}
+		if db == nil {
+			http.Error(w, "db not configured", http.StatusServiceUnavailable)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := db.PingContext(ctx); err != nil {
+			http.Error(w, "db unavailable", http.StatusServiceUnavailable)
+			return
 		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))

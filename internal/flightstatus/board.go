@@ -84,7 +84,7 @@ func parseArrivals(body string, now time.Time) ([]Arrival, error) {
 			if est, err := parseBoardTime(cells[4], now); err == nil {
 				a.Estimated = &est
 				// Новое время позже планового → задержка.
-				if !a.Scheduled.IsZero() && est.After(a.Scheduled) {
+				if a.Status == models.FlightScheduled && !a.Scheduled.IsZero() && est.After(a.Scheduled) {
 					a.Status = models.FlightDelayed
 				}
 			}

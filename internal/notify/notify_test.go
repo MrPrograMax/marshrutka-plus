@@ -165,6 +165,73 @@ func TestScheduleTimingAndDeliver(t *testing.T) {
 	}
 }
 
+func TestWaitForLandingIncludingManualRetry(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 7, 21, 8, 0, 0, 0, time.UTC)
+	h := setup(t, db, now)
+	if err := h.flights.UpdateStatus(ctx, h.flightID, models.FlightScheduled, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultConfig()
+	robo := &fixedSender{result: Delivered}
+	svc := h.service(map[models.NotificationChannel]Sender{models.NotifyRobocall: robo}, cfg, &now)
+	if _, err := svc.ScheduleForDispatch(ctx, h.dispatchID); err != nil {
+		t.Fatal(err)
+	}
+	id := mustFirstID(t, h)
+	if _, err := svc.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	n, err := h.notes.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if robo.calls != 0 || n.Status != models.NotifyPending || n.Attempts != 0 || !n.ScheduledAt.After(now) {
+		t.Fatalf("без посадки нужно отложить, не отправлять: calls=%d note=%+v", robo.calls, n)
+	}
+
+	// Оператор не может обойти ожидание повторной отправкой.
+	if err := svc.Retry(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if robo.calls != 0 {
+		t.Fatal("ручной повтор обошёл ожидание посадки")
+	}
+
+	now = now.Add(cfg.RetryInterval)
+	arrived := now
+	if err := h.flights.UpdateStatus(ctx, h.flightID, models.FlightLanded, nil, &arrived); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if robo.calls != 0 {
+		t.Fatal("отправка до истечения буфера")
+	}
+	if err := svc.Retry(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if robo.calls != 0 {
+		t.Fatal("ручной повтор обошёл буфер")
+	}
+	now = arrived.Add(cfg.Buffer)
+	if _, err := svc.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	n, err = h.notes.Get(ctx, id)
+	if err != nil || robo.calls != 1 || n.Status != models.NotifyDelivered {
+		t.Fatalf("после посадки и буфера ждём доставку: calls=%d note=%+v err=%v", robo.calls, n, err)
+	}
+}
+
 func TestCascadeRetryThenEscalateToSMS(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()
