@@ -21,16 +21,22 @@
   a:hover{text-decoration:underline}
   .num{font-variant-numeric:tabular-nums}
   h1{font-size:20px;letter-spacing:-.015em;margin:0}
-  .topbar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:12px 20px;background:var(--surface);border-bottom:1px solid var(--border);box-shadow:var(--shadow)}
-  .brand{display:flex;align-items:center;gap:10px;font-weight:700}
-  .brand .logo{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:var(--accent);color:var(--accent-ink);font-weight:800;font-size:18px}
+  .topbar{position:sticky;top:0;z-index:10;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);grid-template-areas:"brand nav who";align-items:center;gap:18px;padding:12px 20px;background:var(--surface);border-bottom:1px solid var(--border);box-shadow:var(--shadow)}
+  .brand{grid-area:brand;display:flex;align-items:center;gap:10px;font-weight:700;min-width:0}
+  .brand>span:last-child{min-width:0;overflow-wrap:anywhere}
+  .brand .logo{width:30px;height:30px;flex:none;border-radius:8px;display:grid;place-items:center;background:var(--accent);color:var(--accent-ink);font-weight:800;font-size:18px}
   .brand small{display:block;font-weight:500;font-size:11px;color:var(--muted)}
   .nav{display:flex;flex-wrap:wrap;gap:4px;background:var(--surface-2);padding:4px;border-radius:10px;border:1px solid var(--border)}
   .nav a{color:var(--ink-2);font-weight:600;font-size:13px;padding:7px 13px;border-radius:7px}
   .nav a.on{background:var(--surface);color:var(--ink);box-shadow:var(--shadow)}
   .nav a:hover{text-decoration:none}
-  .spacer{flex:1}
-  .who{display:flex;align-items:center;gap:10px;font-size:12px}
+  .nav a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .topbar>.nav{grid-area:nav;justify-self:center;justify-content:center;max-width:100%}
+  .who{grid-area:who;justify-self:end;display:flex;align-items:center;gap:10px;font-size:12px;min-width:0}
+  .who>.dim{min-width:0;overflow-wrap:anywhere;text-align:right}
+  .who>form{flex:none}
+  @media(max-width:1120px){.topbar{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"brand who" "nav nav";gap:12px 18px}}
+  @media(max-width:540px){.topbar{grid-template-columns:minmax(0,1fr) auto}.who{flex-direction:column;align-items:flex-end;gap:4px;max-width:40vw}}
   main{max-width:1000px;margin:0 auto;padding:22px 20px 60px}
   .screen-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:14px}
   .screen-head .sub{color:var(--muted);font-size:13px}
@@ -124,12 +130,18 @@
   .action-icon{width:20px;height:20px;flex:none}
   .action-label{display:none}
   .action-help .help-tip{width:max-content;max-width:calc(100vw - 24px);padding:8px 12px}
-  .booking-actions .action-complete{background:var(--good);border-color:var(--good);color:#082015}
-  .booking-actions .action-negative{background:color-mix(in srgb,var(--crit) 12%,var(--surface));border-color:var(--crit);color:color-mix(in srgb,var(--crit) 80%,var(--ink))}
+  .booking-actions .action-complete,.dispatch-actions .action-complete{background:var(--good);border-color:var(--good);color:#082015}
+  .booking-actions .action-negative,.dispatch-actions .action-negative{background:color-mix(in srgb,var(--crit) 12%,var(--surface));border-color:var(--crit);color:color-mix(in srgb,var(--crit) 80%,var(--ink))}
   .pax-notification{grid-column:1/-1;display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px dashed var(--border);padding-top:12px}
   .pax-notification .control-label{margin:0}
-  .dispatch-actions{display:flex;gap:8px;flex-wrap:wrap}
-  .dispatch-actions .btn{white-space:nowrap}
+  .dispatch-actions-heading{text-align:center}
+  .dispatch-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;width:224px}
+  .dispatch-actions form{display:flex;margin:0}
+  .dispatch-actions .btn{width:100%;min-height:40px;justify-content:center;white-space:nowrap;gap:6px;padding:6px 8px}
+  .dispatch-actions .btn:hover{text-decoration:none;filter:brightness(1.08)}
+  .dispatch-actions .action-icon{width:18px;height:18px}
+  .dispatch-actions .action-arrive{background:color-mix(in srgb,var(--accent) 12%,var(--surface));border-color:var(--accent);color:var(--accent)}
+  @media(pointer:coarse){.dispatch-actions .btn{min-height:44px}}
   .label-help{display:flex;align-items:center;gap:6px}
   .help{display:inline-flex;align-items:center;vertical-align:middle}
   .info-button{display:inline-flex;align-items:center;justify-content:center;flex:none;width:22px;height:22px;padding:0;border:1px solid var(--border);border-radius:50%;background:var(--surface-2);color:var(--ink-2);font:600 12px var(--font);cursor:help}
@@ -224,7 +236,6 @@
     {{if .CanFleet}}<a href="/fleet" class="{{if eq .Nav "fleet"}}on{{end}}">Парк</a>{{end}}
     {{if .CanManageUsers}}<a href="/users" class="{{if eq .Nav "users"}}on{{end}}">Сотрудники</a>{{end}}
   </nav>
-  <div class="spacer"></div>
   <div class="who">
     {{if .UserName}}<span class="dim">{{.UserName}} · {{roleRu .UserRole}}</span>
     <form method="post" action="/logout" style="display:inline"><button class="btn sm ghost" type="submit">Выйти</button></form>{{end}}

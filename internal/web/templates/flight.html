@@ -23,7 +23,7 @@
   {{if .Dispatches}}
   <div class="twrap">
     <table>
-      <thead><tr><th>Машина</th><th>Водитель</th><th class="r">Заполнено</th><th>Занятость · UTC+7</th><th>Статус</th><th>Действия</th></tr></thead>
+      <thead><tr><th>Машина</th><th>Водитель</th><th class="r">Заполнено</th><th>Занятость · UTC+7</th><th>Статус</th><th class="dispatch-actions-heading">Действия</th></tr></thead>
       <tbody>
       {{range .Dispatches}}
         {{$dispID := .D.ID}}{{$version := .D.UpdatedAt}}
@@ -34,15 +34,15 @@
           <td class="num">{{if .D.StartsAt}}{{dt .D.StartsAt}}<br>{{dt .D.EndsAt}}{{else if .D.Status.NextStatuses}}До завершения поездки{{else}}—{{end}}</td>
           <td><span class="badge {{dispCls .D.Status}}">{{dispRu .D.Status}}</span></td>
           <td><div class="dispatch-actions">
-            <a class="btn sm ghost" href="/dispatches/{{.D.ID}}">Маршрут</a>
-            {{if .D.Status.NextStatuses}}<a class="btn sm ghost" href="/dispatches/{{.D.ID}}/edit" aria-label="Редактировать поездку {{.Vehicle.Plate}}">Изменить</a>{{end}}
+            <a class="btn sm ghost" href="/dispatches/{{.D.ID}}" aria-label="Маршрут машины {{.Vehicle.Plate}}" title="Открыть маршрут">{{template "dispatch-action-icon" "route"}}<span>Маршрут</span></a>
+            {{if .D.Status.NextStatuses}}<a class="btn sm ghost" href="/dispatches/{{.D.ID}}/edit" aria-label="Редактировать поездку {{.Vehicle.Plate}}" title="Изменить машину, водителя или время">{{template "fleet-icon" "edit"}}<span>Изменить</span></a>{{end}}
             {{range .D.Status.NextStatuses}}
             <form method="post" action="/dispatches/{{$dispID}}/status">
               <input type="hidden" name="version" value="{{$version.Format "2006-01-02T15:04:05.999999999Z07:00"}}">
               <input type="hidden" name="status" value="{{.}}">
-              <button class="btn sm ghost" type="submit">{{dispAction .}}</button>
+              <button class="btn sm {{if eq . "completed"}}action-complete{{else if eq . "cancelled"}}action-negative{{else}}action-arrive{{end}}" type="submit" aria-label="{{dispAction .}}" title="{{dispAction .}}">{{if eq . "completed"}}{{template "booking-action-icon" .}}{{else}}{{template "dispatch-action-icon" .}}{{end}}<span>{{if eq . "dispatched"}}Прибыла{{else if eq . "completed"}}Завершить{{else if eq . "cancelled"}}Отменить{{else}}{{dispAction .}}{{end}}</span></button>
             </form>
-            {{else}}<span class="dim">Подача закрыта</span>{{end}}
+            {{end}}
           </div></td>
         </tr>
       {{end}}
@@ -104,4 +104,13 @@
 </div>
 </section>
 {{template "layout-foot" .}}
+{{end}}
+
+{{define "dispatch-action-icon"}}
+<svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+{{if eq . "route"}}<circle cx="5" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 5h9a4 4 0 0 1 0 8H8a3 3 0 0 0 0 6h9"/>
+{{else if eq . "dispatched"}}<path d="m5 10 2-6h10l2 6M5 17v3m14-3v3"/><rect x="3" y="10" width="18" height="7" rx="2"/><path d="M7 14h1m8 0h1"/>
+{{else if eq . "cancelled"}}<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>
+{{end}}
+</svg>
 {{end}}
