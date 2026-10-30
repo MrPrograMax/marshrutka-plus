@@ -1,15 +1,34 @@
 {{define "summary"}}
 {{template "layout-head" .}}
-<div class="screen-head"><h1>Сводка</h1><span class="sub">{{flDate .S.From}} — {{flDate .S.To}}</span></div>
+<div class="screen-head"><h1>Сводка</h1><span class="sub">{{flDate .S.From}} — {{flDate .S.To}}</span>{{template "help" (help "period" "Период сводки" "Период считается по дате авиарейса. Все показатели и графики учитывают выбранные район и канал заявки.")}}</div>
 
-<form method="get" action="/summary" class="add-form" style="border:0;padding:0 0 16px">
-  <div class="field" style="margin:0"><label>С даты</label><input type="date" name="from" value="{{.FromISO}}"></div>
-  <div class="field" style="margin:0"><label>По дату</label><input type="date" name="to" value="{{.ToISO}}"></div>
-  <button class="btn" type="submit">Показать</button>
-</form>
+<div class="card summary-filters">
+  <nav class="period-links" aria-label="Быстрый выбор периода">{{range .Periods}}<a class="btn ghost sm {{if .Active}}on{{end}}" href="{{.URL}}">{{.Label}}</a>{{end}}</nav>
+  <form method="get" action="/summary" class="add-form">
+    <div class="field" style="margin:0"><label for="summary-from">С даты</label><input id="summary-from" type="date" name="from" value="{{.FromISO}}" required></div>
+    <div class="field" style="margin:0"><label for="summary-to">По дату</label><input id="summary-to" type="date" name="to" value="{{.ToISO}}" required></div>
+    <div class="field" style="margin:0"><label for="summary-region">Район</label><select id="summary-region" name="region">
+      <option value="">Все районы</option>
+      <option value="kayerkan" {{if eq .Filter.Region "kayerkan"}}selected{{end}}>Кайеркан</option>
+      <option value="center" {{if eq .Filter.Region "center"}}selected{{end}}>Центр</option>
+      <option value="talnakh" {{if eq .Filter.Region "talnakh"}}selected{{end}}>Талнах</option>
+    </select></div>
+    <div class="field" style="margin:0"><label for="summary-channel">Канал заявки</label><select id="summary-channel" name="channel">
+      <option value="">Все каналы</option>
+      <option value="phone" {{if eq .Filter.Channel "phone"}}selected{{end}}>Телефон</option>
+      <option value="miniapp" {{if eq .Filter.Channel "miniapp"}}selected{{end}}>Мини-приложение</option>
+    </select></div>
+    <div class="field" style="margin:0"><label for="summary-direction">Направление</label><select id="summary-direction" name="direction"><option value="">Оба направления</option><option value="arrival"{{if eq .Filter.Direction "arrival"}} selected{{end}}>Из аэропорта</option><option value="departure"{{if eq .Filter.Direction "departure"}} selected{{end}}>В аэропорт</option></select></div>
+    <button class="btn" type="submit">Показать</button>
+    <a class="btn ghost" href="/summary">Сбросить</a>
+  </form>
 
+  {{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
+</div>
+
+{{if not .Error}}
 <div class="card" style="margin-bottom:16px">
-  <div class="card-h"><h2>Спрос</h2><span class="dim">заявки за период; спрос = выполнено + отказы</span></div>
+  <div class="card-h"><h2>Спрос</h2></div>
   <div class="stats">
     <div class="stat"><div class="v num">{{.S.Counts.Total}}</div><div class="l">Заявок всего</div></div>
     <div class="stat"><div class="v num good">{{.S.Counts.Completed}}</div><div class="l">Выполнено</div></div>
@@ -21,7 +40,7 @@
 </div>
 
 <div class="card" style="margin-bottom:16px">
-  <div class="card-h"><h2>Заполняемость машин</h2><span class="dim">поданные машины за период</span></div>
+  <div class="card-h"><h2>Заполняемость машин</h2>{{if or .Filter.Region .Filter.Channel}}{{template "help" (help "fill" "Заполняемость машин" "Доля мест выбранных заявок во вместимости задействованных машин. Отменённые подачи не учитываются.")}}{{else}}{{template "help" (help "fill" "Заполняемость машин" "Учитываются подачи за выбранный период без отменённых. Заполненность — распределённые места, делённые на общую вместимость машин.")}}{{end}}</div>
   <div class="stats">
     <div class="stat"><div class="v num">{{.S.Fill.Dispatches}}</div><div class="l">Подач</div></div>
     <div class="stat"><div class="v num">{{.S.Fill.Assigned}}</div><div class="l">Распределено мест</div></div>
@@ -32,45 +51,29 @@
 
 <div class="grid2">
   <div class="card">
-    <div class="card-h"><h2>По дням</h2></div>
-    <div class="twrap">
-      <table>
-        <thead><tr><th>Дата</th><th class="r">Заявки</th><th class="r">Вып.</th><th class="r">Отказы</th><th class="r">Неявки</th></tr></thead>
-        <tbody>
-        {{range .S.ByDay}}
-          <tr>
-            <td class="flt">{{flDate .Date}}</td>
-            <td class="r num">{{.Total}}</td>
-            <td class="r num">{{.Completed}}</td>
-            <td class="r num">{{.Rejected}}</td>
-            <td class="r num">{{.NoShow}}</td>
-          </tr>
-        {{else}}
-          <tr><td colspan="5" class="dim" style="padding:16px">Нет заявок за период.</td></tr>
-        {{end}}
-        </tbody>
-      </table>
+    <div class="card-h"><h2>Заявки по дням</h2>{{template "help" (help "days" "График по дням" "Количество заявок по дате авиарейса. Показаны только дни, в которые были заявки.")}}</div>
+    <div class="chart-wrap">
+      {{if .DayChart}}<div class="bar-chart" role="list" aria-label="Количество заявок по дням">{{range .DayChart}}
+        <div class="chart-column" role="listitem" aria-label="{{.Label}}: {{.Value}} заявок" title="{{.Label}}: {{.Value}} заявок">
+          <div class="chart-track"><div class="chart-bar" style="height:{{.Percent}}%"><span class="chart-value">{{.Value}}</span></div></div>
+          <span class="chart-label">{{.Label}}</span>
+        </div>{{end}}</div>
+      {{else}}<p class="empty">Нет заявок по выбранным фильтрам.</p>{{end}}
     </div>
   </div>
 
   <div class="card">
-    <div class="card-h"><h2>Пики по часам</h2><span class="dim">час прилёта, местное</span></div>
-    <div class="twrap">
-      <table>
-        <thead><tr><th>Час</th><th class="r">Заявки</th></tr></thead>
-        <tbody>
-        {{range .S.ByHour}}
-          <tr>
-            <td class="flt num">{{printf "%02d:00" .Hour}}</td>
-            <td class="r num">{{.Total}}</td>
-          </tr>
-        {{else}}
-          <tr><td colspan="2" class="dim" style="padding:16px">Нет данных за период.</td></tr>
-        {{end}}
-        </tbody>
-      </table>
+    <div class="card-h"><h2>Пики по часам</h2>{{template "help" (help "hours" "График по часам" "Количество заявок по часу авиарейса, местное время Норильска (UTC+7). Показаны часы с заявками.")}}</div>
+    <div class="chart-wrap">
+      {{if .HourChart}}<div class="bar-chart chart-hour" role="list" aria-label="Количество заявок по часам">{{range .HourChart}}
+        <div class="chart-column" role="listitem" aria-label="{{.Label}}: {{.Value}} заявок" title="{{.Label}}: {{.Value}} заявок">
+          <div class="chart-track"><div class="chart-bar" style="height:{{.Percent}}%"><span class="chart-value">{{.Value}}</span></div></div>
+          <span class="chart-label">{{.Label}}</span>
+        </div>{{end}}</div>
+      {{else}}<p class="empty">Нет заявок по выбранным фильтрам.</p>{{end}}
     </div>
   </div>
 </div>
+{{end}}
 {{template "layout-foot" .}}
 {{end}}

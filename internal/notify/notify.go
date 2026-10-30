@@ -95,6 +95,9 @@ func (s *Service) ScheduleForDispatch(ctx context.Context, dispatchID int64) (in
 	if err != nil {
 		return 0, err
 	}
+	if f.Direction.ToAirport() {
+		return 0, nil
+	}
 	sendAt := s.now()
 	if f.ArrivedAt != nil {
 		if afterBuffer := f.ArrivedAt.Add(s.cfg.Buffer); afterBuffer.After(sendAt) {

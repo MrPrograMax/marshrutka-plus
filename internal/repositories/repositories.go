@@ -18,9 +18,15 @@ type BookingRepository interface {
 	Get(ctx context.Context, id int64) (*models.Booking, error)
 	// UpdateStatus меняет статус заявки.
 	UpdateStatus(ctx context.Context, id int64, status models.BookingStatus) error
+	// TransitionStatus меняет статус, только если он совпадает с прочитанным сервисом.
+	TransitionStatus(ctx context.Context, id int64, from, to models.BookingStatus, version time.Time) error
+	// Edit сохраняет реквизиты и исправление статуса; UpdatedAt — версия открытой формы.
+	Edit(ctx context.Context, b *models.Booking, actorID int64, reason string) error
+	// StatusCorrections возвращает историю ручных исправлений статуса заявки.
+	StatusCorrections(ctx context.Context, id int64) ([]models.BookingStatusCorrection, error)
 	// Assign распределяет заявку в подачу; dispatchID == nil снимает распределение.
 	// Составной FK в БД гарантирует, что подача — того же рейса.
-	Assign(ctx context.Context, id int64, dispatchID *int64) error
+	Assign(ctx context.Context, id int64, dispatchID *int64, version time.Time) error
 	// ListByFlight возвращает заявки рейса.
 	ListByFlight(ctx context.Context, flightID int64) ([]models.Booking, error)
 	// CountByFlight возвращает число заявок рейса.
@@ -31,6 +37,8 @@ type BookingRepository interface {
 type VehicleRepository interface {
 	// Create сохраняет машину и возвращает её ID.
 	Create(ctx context.Context, v *models.Vehicle) (int64, error)
+	// Update меняет реквизиты машины, сохраняя ID и состояние архива.
+	Update(ctx context.Context, v *models.Vehicle) error
 	// Get возвращает машину по ID.
 	Get(ctx context.Context, id int64) (*models.Vehicle, error)
 	// List возвращает все машины, по гос-номеру.
@@ -43,6 +51,8 @@ type VehicleRepository interface {
 type DriverRepository interface {
 	// Create сохраняет водителя и возвращает его ID.
 	Create(ctx context.Context, d *models.Driver) (int64, error)
+	// Update меняет ФИО и телефон, сохраняя ID и состояние архива.
+	Update(ctx context.Context, d *models.Driver) error
 	// Get возвращает водителя по ID.
 	Get(ctx context.Context, id int64) (*models.Driver, error)
 	// List возвращает всех водителей, по имени.
@@ -85,6 +95,12 @@ type NotificationRepository interface {
 
 // DispatchRepository — доступ к подачам (машина+водитель на рейс).
 type DispatchRepository interface {
+	// MoveStop меняет порядок остановок с проверкой версии маршрута.
+	MoveStop(ctx context.Context, dispatchID, bookingID int64, step int, version time.Time) error
+	// Edit меняет транспорт/время открытой подачи с проверкой версии и занятости.
+	Edit(ctx context.Context, d *models.Dispatch) error
+	// AutoAllocate подбирает машины для неназначенных заявок, сокращая число машин и пустых мест.
+	AutoAllocate(ctx context.Context, flightID int64) (AllocationResult, error)
 	// Create сохраняет подачу (по умолчанию planned) и возвращает её ID.
 	Create(ctx context.Context, d *models.Dispatch) (int64, error)
 	// Get возвращает подачу по ID.
@@ -94,6 +110,8 @@ type DispatchRepository interface {
 	// UpdateStatus меняет статус подачи; при dispatchedAt != nil проставляет и время подачи.
 	// Допустимость перехода проверяет сервис, не репозиторий.
 	UpdateStatus(ctx context.Context, id int64, status models.DispatchStatus, dispatchedAt *time.Time) error
+	// TransitionStatus проверяет версию формы и переход статуса.
+	TransitionStatus(ctx context.Context, id int64, status models.DispatchStatus, dispatchedAt *time.Time, version time.Time) error
 }
 
 // FlightRepository — доступ к рейсам.

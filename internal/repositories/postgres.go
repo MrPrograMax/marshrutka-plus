@@ -15,6 +15,9 @@ import (
 // ErrNotFound возвращается, когда запись не найдена.
 var ErrNotFound = errors.New("not found")
 
+// ErrRequestReused означает повторную отправку уже сохранённой формы с другими данными.
+var ErrRequestReused = errors.New("booking form already submitted with different data")
+
 // builder собирает запросы с плейсхолдерами PostgreSQL ($1, $2, …).
 var builder = sq.StatementBuilder.PlaceholderFormat(sq.Dollar)
 
@@ -42,28 +45,49 @@ func NewPostgresBookingRepository(db *sql.DB) *PostgresBookingRepository {
 }
 
 var bookingColumns = []string{
-	"id", "flight_id", "seats", "phone", "dropoff_address", "region", "channel",
-	"status", "accepted_by", "dispatch_id", "boarded_at", "created_at", "updated_at",
+	"id", "flight_id", "seats", "customer_name", "phone", "dropoff_address", "region", "channel",
+	"status", "accepted_by", "dispatch_id", "boarded_at", "created_at", "updated_at", "pickup_at", "route_position",
+	"(SELECT direction FROM flights WHERE id=bookings.flight_id)",
 }
 
 func (r *PostgresBookingRepository) Create(ctx context.Context, b *models.Booking) (int64, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockPlanning(ctx, tx); err != nil {
+		return 0, err
+	}
+	if err := checkPickup(ctx, tx, b.FlightID, nil, b.PickupAt); err != nil {
+		return 0, err
+	}
 	status := b.Status
 	if status == "" {
 		status = models.StatusNew
 	}
 	query, args, err := builder.Insert("bookings").
-		Columns("flight_id", "seats", "phone", "dropoff_address", "region", "channel", "status", "accepted_by").
-		Values(b.FlightID, b.Seats, b.Phone, b.DropoffAddr, b.Region, b.Channel, status, nullableStr(b.AcceptedBy)).
-		Suffix("RETURNING id").
+		Columns("flight_id", "seats", "customer_name", "phone", "dropoff_address", "region", "channel", "status", "accepted_by", "request_key", "pickup_at").
+		Values(b.FlightID, b.Seats, b.CustomerName, b.Phone, b.DropoffAddr, b.Region, b.Channel, status, nullableStr(b.AcceptedBy), nullableStr(b.RequestKey), b.PickupAt).
+		Suffix(`ON CONFLICT (request_key) DO UPDATE SET request_key=excluded.request_key
+		WHERE bookings.flight_id=excluded.flight_id AND bookings.seats=excluded.seats
+		AND bookings.customer_name=excluded.customer_name AND bookings.phone=excluded.phone
+		AND bookings.dropoff_address=excluded.dropoff_address AND bookings.region=excluded.region
+		AND bookings.pickup_at IS NOT DISTINCT FROM excluded.pickup_at
+		AND bookings.channel=excluded.channel AND bookings.accepted_by IS NOT DISTINCT FROM excluded.accepted_by
+		RETURNING id`).
 		ToSql()
 	if err != nil {
 		return 0, err
 	}
 	var id int64
-	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&id); err != nil {
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, ErrRequestReused
+		}
 		return 0, fmt.Errorf("create booking: %w", err)
 	}
-	return id, nil
+	return id, tx.Commit()
 }
 
 func (r *PostgresBookingRepository) Get(ctx context.Context, id int64) (*models.Booking, error) {
@@ -81,45 +105,9 @@ func (r *PostgresBookingRepository) Get(ctx context.Context, id int64) (*models.
 	return b, nil
 }
 
-// UpdateStatus меняет статус заявки. Допустимость перехода проверяет сервис, не репозиторий.
+// UpdateStatus используется для внутренних исправлений; проверка мест обязательна.
 func (r *PostgresBookingRepository) UpdateStatus(ctx context.Context, id int64, status models.BookingStatus) error {
-	query, args, err := builder.Update("bookings").
-		Set("status", status).
-		Set("updated_at", sq.Expr("now()")).
-		Where(sq.Eq{"id": id}).
-		ToSql()
-	if err != nil {
-		return err
-	}
-	res, err := r.db.ExecContext(ctx, query, args...)
-	if err != nil {
-		return fmt.Errorf("update booking status: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-// Assign распределяет заявку в подачу; dispatchID == nil снимает распределение.
-// Составной FK (dispatch_id, flight_id) в БД отклонит подачу чужого рейса.
-func (r *PostgresBookingRepository) Assign(ctx context.Context, id int64, dispatchID *int64) error {
-	query, args, err := builder.Update("bookings").
-		Set("dispatch_id", dispatchID).
-		Set("updated_at", sq.Expr("now()")).
-		Where(sq.Eq{"id": id}).
-		ToSql()
-	if err != nil {
-		return err
-	}
-	res, err := r.db.ExecContext(ctx, query, args...)
-	if err != nil {
-		return fmt.Errorf("assign booking: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return r.updateStatus(ctx, id, nil, "", status)
 }
 
 func (r *PostgresBookingRepository) ListByFlight(ctx context.Context, flightID int64) ([]models.Booking, error) {
@@ -167,10 +155,11 @@ func scanBooking(s rowScanner) (*models.Booking, error) {
 		acceptedBy sql.NullString
 		dispatchID sql.NullInt64
 		boardedAt  sql.NullTime
+		pickupAt   sql.NullTime
 	)
-	if err := s.Scan(&b.ID, &b.FlightID, &b.Seats, &b.Phone, &b.DropoffAddr,
+	if err := s.Scan(&b.ID, &b.FlightID, &b.Seats, &b.CustomerName, &b.Phone, &b.DropoffAddr,
 		&region, &channel, &status, &acceptedBy, &dispatchID, &boardedAt,
-		&b.CreatedAt, &b.UpdatedAt); err != nil {
+		&b.CreatedAt, &b.UpdatedAt, &pickupAt, &b.RoutePosition, &b.Direction); err != nil {
 		return nil, err
 	}
 	b.Region = models.Region(region)
@@ -179,6 +168,7 @@ func scanBooking(s rowScanner) (*models.Booking, error) {
 	b.AcceptedBy = acceptedBy.String
 	b.DispatchID = nullInt(dispatchID)
 	b.BoardedAt = nullTime(boardedAt)
+	b.PickupAt = nullTime(pickupAt)
 	return &b, nil
 }
 
@@ -196,21 +186,25 @@ func NewPostgresFlightRepository(db *sql.DB) *PostgresFlightRepository {
 
 var flightColumns = []string{
 	"id", "yandex_uid", "airline", "number", "flight_date", "scheduled_at",
-	"estimated_at", "arrived_at", "status", "created_at", "updated_at",
+	"estimated_at", "arrived_at", "status", "created_at", "updated_at", "direction",
 }
 
-// Upsert создаёт или обновляет рейс по natural key (airline, number, flight_date)
+// Upsert создаёт или обновляет рейс по natural key (airline, number, flight_date, direction)
 // и возвращает его ID. У существующего рейса меняется только расписание:
 // статус, ETA и факт посадки обновляет UpdateStatus, а не приём новой заявки.
 func (r *PostgresFlightRepository) Upsert(ctx context.Context, f *models.Flight) (int64, error) {
+	direction := f.Direction
+	if direction == "" {
+		direction = models.Arrival
+	}
 	status := f.Status
 	if status == "" {
 		status = models.FlightScheduled
 	}
 	query, args, err := builder.Insert("flights").
-		Columns("yandex_uid", "airline", "number", "flight_date", "scheduled_at", "estimated_at", "arrived_at", "status").
-		Values(f.YandexUID, f.Airline, f.Number, f.FlightDate, f.ScheduledAt, f.EstimatedAt, f.ArrivedAt, status).
-		Suffix(`ON CONFLICT (airline, number, flight_date) DO UPDATE SET
+		Columns("yandex_uid", "airline", "number", "flight_date", "scheduled_at", "estimated_at", "arrived_at", "status", "direction").
+		Values(f.YandexUID, f.Airline, f.Number, f.FlightDate, f.ScheduledAt, f.EstimatedAt, f.ArrivedAt, status, direction).
+		Suffix(`ON CONFLICT (airline, number, flight_date, direction) DO UPDATE SET
 			scheduled_at = EXCLUDED.scheduled_at,
 			yandex_uid   = COALESCE(EXCLUDED.yandex_uid, flights.yandex_uid),
 			updated_at   = now()
@@ -219,11 +213,31 @@ func (r *PostgresFlightRepository) Upsert(ctx context.Context, f *models.Flight)
 	if err != nil {
 		return 0, err
 	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockPlanning(ctx, tx); err != nil {
+		return 0, err
+	}
 	var id int64
-	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&id); err != nil {
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&id); err != nil {
 		return 0, fmt.Errorf("upsert flight: %w", err)
 	}
-	return id, nil
+	if direction.ToAirport() {
+		var outside bool
+		err := tx.QueryRowContext(ctx, `SELECT
+			EXISTS(SELECT 1 FROM bookings WHERE flight_id=$1 AND status IN ('new','confirmed') AND pickup_at >= $2)
+			OR EXISTS(SELECT 1 FROM dispatches WHERE flight_id=$1 AND status IN ('planned','dispatched') AND ends_at >= $2)`, id, f.ScheduledAt).Scan(&outside)
+		if err != nil {
+			return 0, err
+		}
+		if outside {
+			return 0, ErrInvalidWindow
+		}
+	}
+	return id, tx.Commit()
 }
 
 // UpdateStatus обновляет статус и факт-времена рейса по ID.
@@ -298,7 +312,7 @@ func scanFlight(s rowScanner) (*models.Flight, error) {
 		status string
 	)
 	if err := s.Scan(&f.ID, &uid, &f.Airline, &f.Number, &f.FlightDate, &f.ScheduledAt,
-		&est, &arr, &status, &f.CreatedAt, &f.UpdatedAt); err != nil {
+		&est, &arr, &status, &f.CreatedAt, &f.UpdatedAt, &f.Direction); err != nil {
 		return nil, err
 	}
 	f.YandexUID = nullStr(uid)

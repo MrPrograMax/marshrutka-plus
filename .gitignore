@@ -10,6 +10,7 @@
 
 # Build output
 /bin/
+/.local/
 
 # Test binary, built with `go test -c`
 *.test
@@ -29,6 +30,8 @@ go.work.sum
 
 # env file
 .env
+.env.*
+!.env.example
 
 # Editor/IDE
 .idea/

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	sq "github.com/Masterminds/squirrel"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
 )
@@ -31,14 +32,69 @@ func NewPostgresVehicleRepository(db *sql.DB) *PostgresVehicleRepository {
 	return &PostgresVehicleRepository{db: db}
 }
 
-var vehicleColumns = []string{"id", "plate", "name", "capacity", "active", "created_at", "updated_at"}
+var vehicleColumns = []string{"id", "plate", "name", "capacity", "active", "created_at", "updated_at", "default_driver_id"}
+
+// ErrDuplicatePlate означает, что госномер уже занят другой машиной, включая архив.
+var ErrDuplicatePlate = errors.New("duplicate vehicle plate")
+
+// Update обновляет реквизиты, не затрагивая состояние архива и связи с подачами.
+func (r *PostgresVehicleRepository) Update(ctx context.Context, v *models.Vehicle) error {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockPlanning(ctx, tx); err != nil {
+		return err
+	}
+	capacity, err := lockVehicle(ctx, tx, v.ID)
+	if err != nil {
+		return err
+	}
+	if v.Capacity < capacity {
+		var overflow bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM dispatches d JOIN bookings b ON b.dispatch_id=d.id
+			WHERE d.vehicle_id=$1 AND d.status IN ('planned','dispatched')
+			AND b.status IN ('new','confirmed','completed')
+			GROUP BY d.id HAVING sum(b.seats)>$2)`, v.ID, v.Capacity).Scan(&overflow)
+		if err != nil {
+			return err
+		}
+		if overflow {
+			return ErrCapacityExceeded
+		}
+	}
+	query, args, err := builder.Update("vehicles").Set("plate", v.Plate).
+		Set("name", v.Name).Set("default_driver_id", v.DefaultDriverID).Set("capacity", v.Capacity).Set("updated_at", sq.Expr("now()")).
+		Where(sq.Eq{"id": v.ID}).ToSql()
+	if err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		var pgerr *pgconn.PgError
+		if errors.As(err, &pgerr) && pgerr.Code == "23505" {
+			return ErrDuplicatePlate
+		}
+		return fmt.Errorf("update vehicle: %w", err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit()
+}
 
 // Create сохраняет машину. Поле active не вставляется — новая машина активна
 // по умолчанию (DEFAULT true в схеме); вывести из парка можно через SetActive.
 func (r *PostgresVehicleRepository) Create(ctx context.Context, v *models.Vehicle) (int64, error) {
 	query, args, err := builder.Insert("vehicles").
-		Columns("plate", "name", "capacity").
-		Values(v.Plate, v.Name, v.Capacity).
+		Columns("plate", "name", "capacity", "default_driver_id").
+		Values(v.Plate, v.Name, v.Capacity, v.DefaultDriverID).
 		Suffix("RETURNING id").
 		ToSql()
 	if err != nil {
@@ -94,7 +150,7 @@ func (r *PostgresVehicleRepository) SetActive(ctx context.Context, id int64, act
 
 func scanVehicle(s rowScanner) (*models.Vehicle, error) {
 	var v models.Vehicle
-	if err := s.Scan(&v.ID, &v.Plate, &v.Name, &v.Capacity, &v.Active, &v.CreatedAt, &v.UpdatedAt); err != nil {
+	if err := s.Scan(&v.ID, &v.Plate, &v.Name, &v.Capacity, &v.Active, &v.CreatedAt, &v.UpdatedAt, &v.DefaultDriverID); err != nil {
 		return nil, err
 	}
 	return &v, nil
@@ -113,6 +169,27 @@ func NewPostgresDriverRepository(db *sql.DB) *PostgresDriverRepository {
 }
 
 var driverColumns = []string{"id", "name", "phone", "active", "created_at", "updated_at"}
+
+// Update обновляет ФИО и телефон, не затрагивая состояние архива и связи с подачами.
+func (r *PostgresDriverRepository) Update(ctx context.Context, d *models.Driver) error {
+	query, args, err := builder.Update("drivers").Set("name", d.Name).
+		Set("phone", d.Phone).Set("updated_at", sq.Expr("now()")).Where(sq.Eq{"id": d.ID}).ToSql()
+	if err != nil {
+		return err
+	}
+	result, err := r.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("update driver: %w", err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
 
 // Create сохраняет водителя. Поле active не вставляется — новый водитель активен
 // по умолчанию (DEFAULT true в схеме).
@@ -195,26 +272,51 @@ func NewPostgresDispatchRepository(db *sql.DB) *PostgresDispatchRepository {
 
 var dispatchColumns = []string{
 	"id", "flight_id", "vehicle_id", "driver_id", "status", "dispatched_at", "created_at", "updated_at",
+	"coalesce(closed_capacity, (SELECT capacity FROM vehicles WHERE id=dispatches.vehicle_id))", "starts_at", "ends_at", "coalesce(auto_region,'')",
 }
 
 func (r *PostgresDispatchRepository) Create(ctx context.Context, d *models.Dispatch) (int64, error) {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockPlanning(ctx, tx); err != nil {
+		return 0, err
+	}
+	capacity, err := lockVehicle(ctx, tx, d.VehicleID)
+	if err != nil {
+		return 0, err
+	}
+	if d.Status != models.DispatchCompleted && d.Status != models.DispatchCancelled {
+		if err := checkResources(ctx, tx, d.VehicleID, d.DriverID, 0, d.StartsAt, d.EndsAt); err != nil {
+			return 0, err
+		}
+		if err := checkFlightWindow(ctx, tx, d.FlightID, d.StartsAt, d.EndsAt); err != nil {
+			return 0, err
+		}
+	}
+	var closedCapacity *int
+	if d.Status == models.DispatchCompleted || d.Status == models.DispatchCancelled {
+		closedCapacity = &capacity
+	}
 	status := d.Status
 	if status == "" {
 		status = models.DispatchPlanned
 	}
 	query, args, err := builder.Insert("dispatches").
-		Columns("flight_id", "vehicle_id", "driver_id", "status").
-		Values(d.FlightID, d.VehicleID, d.DriverID, status).
+		Columns("flight_id", "vehicle_id", "driver_id", "status", "closed_capacity", "starts_at", "ends_at").
+		Values(d.FlightID, d.VehicleID, d.DriverID, status, closedCapacity, d.StartsAt, d.EndsAt).
 		Suffix("RETURNING id").
 		ToSql()
 	if err != nil {
 		return 0, err
 	}
 	var id int64
-	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&id); err != nil {
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&id); err != nil {
 		return 0, fmt.Errorf("create dispatch: %w", err)
 	}
-	return id, nil
+	return id, tx.Commit()
 }
 
 func (r *PostgresDispatchRepository) Get(ctx context.Context, id int64) (*models.Dispatch, error) {
@@ -255,26 +357,51 @@ func (r *PostgresDispatchRepository) ListByFlight(ctx context.Context, flightID 
 	return out, rows.Err()
 }
 
-// UpdateStatus меняет статус подачи; при dispatchedAt != nil проставляет время подачи.
+// UpdateStatus меняет статус подачи для внутренних операций, фиксируя вместимость.
 func (r *PostgresDispatchRepository) UpdateStatus(ctx context.Context, id int64, status models.DispatchStatus, dispatchedAt *time.Time) error {
-	upd := builder.Update("dispatches").
-		Set("status", status).
-		Set("updated_at", sq.Expr("now()"))
-	if dispatchedAt != nil {
-		upd = upd.Set("dispatched_at", *dispatchedAt)
-	}
-	query, args, err := upd.Where(sq.Eq{"id": id}).ToSql()
+	return r.updateStatus(ctx, id, status, dispatchedAt, nil)
+}
+
+// TransitionStatus не даёт устаревшей форме изменить подачу.
+func (r *PostgresDispatchRepository) TransitionStatus(ctx context.Context, id int64, status models.DispatchStatus, dispatchedAt *time.Time, version time.Time) error {
+	return r.updateStatus(ctx, id, status, dispatchedAt, &version)
+}
+
+func (r *PostgresDispatchRepository) updateStatus(ctx context.Context, id int64, status models.DispatchStatus, dispatchedAt, version *time.Time) error {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
 	}
-	res, err := r.db.ExecContext(ctx, query, args...)
+	defer func() { _ = tx.Rollback() }()
+	if err := lockPlanning(ctx, tx); err != nil {
+		return err
+	}
+	if err := lockDispatchVehicles(ctx, tx, &id, nil); err != nil {
+		return err
+	}
+	var current models.DispatchStatus
+	var updated time.Time
+	if err := tx.QueryRowContext(ctx, `SELECT status,updated_at FROM dispatches WHERE id=$1 FOR UPDATE`, id).Scan(&current, &updated); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if (current == models.DispatchCompleted || current == models.DispatchCancelled) && (status == models.DispatchPlanned || status == models.DispatchDispatched) {
+		return ErrDispatchClosed
+	}
+	if version != nil && (!updated.Equal(*version) || !current.CanTransitionTo(status)) {
+		return ErrBookingConflict
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE dispatches d SET status=$2,
+		dispatched_at=coalesce($3,dispatched_at),
+		closed_capacity=CASE WHEN $2 IN ('completed','cancelled') THEN
+		coalesce(closed_capacity,(SELECT capacity FROM vehicles WHERE id=d.vehicle_id)) ELSE NULL END,
+		updated_at=greatest(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=$1`, id, status, dispatchedAt)
 	if err != nil {
-		return fmt.Errorf("update dispatch status: %w", err)
+		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return tx.Commit()
 }
 
 func scanDispatch(s rowScanner) (*models.Dispatch, error) {
@@ -284,7 +411,7 @@ func scanDispatch(s rowScanner) (*models.Dispatch, error) {
 		disp   sql.NullTime
 	)
 	if err := s.Scan(&d.ID, &d.FlightID, &d.VehicleID, &d.DriverID, &status, &disp,
-		&d.CreatedAt, &d.UpdatedAt); err != nil {
+		&d.CreatedAt, &d.UpdatedAt, &d.Capacity, &d.StartsAt, &d.EndsAt, &d.AutoRegion); err != nil {
 		return nil, err
 	}
 	d.Status = models.DispatchStatus(status)
@@ -295,6 +422,14 @@ func scanDispatch(s rowScanner) (*models.Dispatch, error) {
 // setActive включает/выключает запись парка (машину или водителя) по id,
 // освежая updated_at. Общий код для VehicleRepository и DriverRepository.
 func setActive(ctx context.Context, db *sql.DB, table string, id int64, active bool) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockPlanning(ctx, tx); err != nil {
+		return err
+	}
 	query, args, err := builder.Update(table).
 		Set("active", active).
 		Set("updated_at", sq.Expr("now()")).
@@ -303,12 +438,12 @@ func setActive(ctx context.Context, db *sql.DB, table string, id int64, active b
 	if err != nil {
 		return err
 	}
-	res, err := db.ExecContext(ctx, query, args...)
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("update %s: %w", table, err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return tx.Commit()
 }

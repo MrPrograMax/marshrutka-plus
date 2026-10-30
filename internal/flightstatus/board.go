@@ -10,26 +10,41 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
+	"golang.org/x/text/encoding/charmap"
 )
 
 // NorilskBoard — адаптер онлайн-табло аэропорта Алыкель (Bitrix-компонент,
-// отдаёт готовую HTML-таблицу на POST data=arr). Живого доступа из окружения
-// нет; парсер покрыт тестом на реальном образце ответа.
+// отдаёт готовую HTML-таблицу в Windows-1251 на POST data=arr).
 type NorilskBoard struct {
-	url string
-	hc  *http.Client
+	url  string
+	hc   *http.Client
+	mode BoardMode
 }
+
+// BoardMode выбирает раздел официального табло.
+type BoardMode string
+
+// Разделы табло аэропорта; All включает оба направления.
+const (
+	BoardArrivals   BoardMode = "arr"
+	BoardDepartures BoardMode = "dep"
+	BoardAll        BoardMode = "all"
+)
 
 // NewNorilskBoard создаёт адаптер табло по URL AJAX-эндпоинта.
-func NewNorilskBoard(url string) *NorilskBoard {
-	return &NorilskBoard{url: url, hc: &http.Client{Timeout: 10 * time.Second}}
+func NewNorilskBoard(url string, mode BoardMode) *NorilskBoard {
+	return &NorilskBoard{url: url, mode: mode, hc: &http.Client{Timeout: 10 * time.Second}}
 }
 
-// Arrivals запрашивает прилёты (data=arr) и разбирает HTML-таблицу.
+// Arrivals читает выбранный раздел. Для синхронизации заявок используется только BoardArrivals.
 func (b *NorilskBoard) Arrivals(ctx context.Context) ([]Arrival, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.url, strings.NewReader("data=arr"))
+	if b.mode != BoardArrivals && b.mode != BoardDepartures && b.mode != BoardAll {
+		return nil, fmt.Errorf("invalid board mode")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.url, strings.NewReader("data="+string(b.mode)))
 	if err != nil {
 		return nil, err
 	}
@@ -42,21 +57,42 @@ func (b *NorilskBoard) Arrivals(ctx context.Context) ([]Arrival, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("board status %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	const maxBody = 1 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(body) > maxBody {
+		return nil, fmt.Errorf("board response too large")
+	}
+	// Живой Bitrix-эндпоинт использует Windows-1251; UTF-8 тоже принимаем.
+	if !utf8.Valid(body) {
+		body, err = charmap.Windows1251.NewDecoder().Bytes(body)
+		if err != nil {
+			return nil, fmt.Errorf("board encoding: %w", err)
+		}
 	}
 	return parseArrivals(string(body), time.Now())
 }
 
 var (
-	reRow  = regexp.MustCompile(`(?is)<tr[^>]*>(.*?)</tr>`)
-	reCell = regexp.MustCompile(`(?is)<td[^>]*>(.*?)</td>`)
+	reRow   = regexp.MustCompile(`(?is)<tr[^>]*>(.*?)</tr>`)
+	reCell  = regexp.MustCompile(`(?is)<td[^>]*>(.*?)</td>`)
+	reTable = regexp.MustCompile(`(?is)<table\b[^>]*>.*?</table>`)
+	// Подтверждённый ответ источника для пустого раздела вылетов (29.10.2026).
+	reNoDepartures = regexp.MustCompile(`(?is)^\s*<h3>\s*В ближайшее время отправлений не ожидается\s*(?:<br\s*/?>)?\s*</h3>\s*$`)
 )
 
 // parseArrivals разбирает HTML-таблицу табло в строки прилётов. Чистая функция:
-// now задаёт год для дат без года. Строки не-прилётов (напр. «Вылетел») отсеиваются.
+// now задаёт год для дат без года. Направление задаёт запрос, а не статус:
+// «Вылетел» встречается и в разделе прилётов.
 func parseArrivals(body string, now time.Time) ([]Arrival, error) {
+	if !reTable.MatchString(body) {
+		if reNoDepartures.MatchString(body) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("board response has no table")
+	}
 	var out []Arrival
 	for _, row := range reRow.FindAllStringSubmatch(body, -1) {
 		cellMatches := reCell.FindAllStringSubmatch(row[1], -1)
@@ -68,15 +104,12 @@ func parseArrivals(body string, now time.Time) ([]Arrival, error) {
 			cells[i] = cleanCell(c[1])
 		}
 
-		status, ok := statusFromBoard(cells[0])
-		if !ok {
-			continue
-		}
+		status, _ := statusFromBoard(cells[0])
 		airline, number, ok := splitFlight(cells[1])
 		if !ok {
 			continue
 		}
-		a := Arrival{Airline: airline, Number: number, Origin: cells[2], Status: status}
+		a := Arrival{Airline: airline, Number: number, Origin: cells[2], Status: status, SourceStatus: cells[0]}
 		if sched, err := parseBoardTime(cells[3], now); err == nil {
 			a.Scheduled = sched
 		}
@@ -112,7 +145,8 @@ func splitFlight(s string) (airline, number string, ok bool) {
 
 // statusFromBoard сопоставляет русский статус табло с нашим enum.
 // «Не прилетел» — ещё в пути/ожидается, не отмена (решение №17: отмена — только
-// явным статусом). Не-прилётные строки («Вылетел») отсеиваются (ok=false).
+// явным статусом). «Вылетел» и «Не вылетел» — рейс ещё не прибыл.
+// Неизвестный статус показываем в табло, но не записываем в БД.
 func statusFromBoard(raw string) (models.FlightStatus, bool) {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	switch {
@@ -124,6 +158,8 @@ func statusFromBoard(raw string) (models.FlightStatus, bool) {
 		return models.FlightDelayed, true
 	case strings.Contains(s, "отмен"):
 		return models.FlightCancelled, true
+	case strings.Contains(s, "вылетел"):
+		return models.FlightScheduled, true
 	default:
 		return "", false
 	}

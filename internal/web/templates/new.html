@@ -1,34 +1,51 @@
 {{define "new"}}
 {{template "layout-head" .}}
+<div class="booking-form-wrap">
 <div class="screen-head"><h1>Приём заявки</h1><span class="sub">канал: телефон</span></div>
-<div class="card" style="max-width:560px">
+<div class="card">
   <form method="post" action="/bookings" style="padding:16px">
-    {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
-    <div class="note" style="margin:0 0 14px">Верификация рейса через Яндекс Расписания добавится адаптером (решение №17). Пока рейс заводится вручную и дедуплицируется по (авиакомпания, номер, дата).</div>
+    <input type="hidden" name="request_key" value="{{.RequestKey}}">
+    {{if .Error}}<div class="err" role="alert">{{.Error}}</div>{{end}}
+    <div class="field"><label for="new-direction">Направление</label><select id="new-direction" name="direction" data-transfer-direction><option value="arrival"{{if not .Direction.ToAirport}} selected{{end}}>Из аэропорта → по адресам</option><option value="departure"{{if .Direction.ToAirport}} selected{{end}}>С адресов → в аэропорт</option></select></div>
     <div class="row2">
-      <div class="field"><label>Авиакомпания (IATA)</label><input name="airline" placeholder="Y7" value="{{.Airline}}" required></div>
-      <div class="field"><label>Номер рейса</label><input name="number" placeholder="103" value="{{.Number}}" required></div>
+      <div class="field airline-field">
+        <div class="label-help"><label for="airline">Авиакомпания</label>{{template "help" (help "airline-help" "Выбор авиакомпании" "Начните вводить название или код из билета. Если перевозчика нет в списке, введите его двухсимвольный код, например Y7.")}}</div>
+        <input id="airline" name="airline" placeholder="Например, Аэрофлот или SU" value="{{.Airline}}" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="airline-options" aria-expanded="false" required>
+        <ul id="airline-options" class="suggestions" role="listbox" aria-label="Авиакомпании" hidden>
+          {{range .Airlines}}<li id="airline-{{.Code}}" role="option" aria-selected="false" data-name="{{.Name}}" data-code="{{.Code}}" data-aliases="{{.Aliases}}">{{.Name}} <span class="dim">{{.Code}}</span></li>{{end}}
+        </ul>
+        <span id="airline-feedback" class="note" role="status" hidden>Нет совпадений. Можно ввести код авиакомпании из билета.</span>
+      </div>
+      <div class="field"><label for="new-number">Номер рейса</label><input id="new-number" name="number" placeholder="103" value="{{.Number}}" required></div>
     </div>
     <div class="row2">
-      <div class="field"><label>Дата рейса</label><input type="date" name="flight_date" value="{{.DateISO}}" required></div>
-      <div class="field"><label>План прилёта (местное)</label><input type="time" name="scheduled" value="{{.Scheduled}}" required></div>
+      <div class="field"><label for="new-flight_date">Дата рейса</label><input id="new-flight_date" type="date" name="flight_date" value="{{.DateISO}}" required></div>
+      <div class="field"><label for="new-scheduled" data-flight-time-label>{{if .Direction.ToAirport}}План вылета{{else}}План прилёта{{end}} (Норильск, UTC+7)</label><input id="new-scheduled" type="time" name="scheduled" value="{{.Scheduled}}" required></div>
     </div>
     <hr style="border:0;border-top:1px solid var(--border);margin:6px 0 14px">
     <div class="row2">
-      <div class="field"><label>Мест</label><input type="number" name="seats" min="1" value="{{.Seats}}" required></div>
-      <div class="field"><label>Район</label>
-        <select name="region">
+      <div class="field"><label for="new-seats">Мест</label><input id="new-seats" type="number" name="seats" min="1" value="{{.Seats}}" required></div>
+      <div class="field"><label for="new-region">Район</label>
+        <select id="new-region" name="region">
           <option value="kayerkan"{{if eq .Region "kayerkan"}} selected{{end}}>Кайеркан</option>
           <option value="center"{{if eq .Region "center"}} selected{{end}}>Центр</option>
           <option value="talnakh"{{if eq .Region "talnakh"}} selected{{end}}>Талнах</option>
         </select>
       </div>
     </div>
-    <div class="field"><label>Телефон</label><input name="phone" placeholder="+7 999 000 00 00" value="{{.Phone}}" required></div>
-    <div class="field"><label>Адрес высадки</label><input name="dropoff" placeholder="Ленинский пр., 26" value="{{.Dropoff}}" required></div>
+    <div class="row2">
+      <div class="field">
+        <div class="label-help"><label for="new-customer-name">На чьё имя заявка</label>{{template "help" (help "customer-name" "Имя заказчика" "Укажите имя или фамилию контактного человека. Для семьи или группы достаточно одного имени.")}}</div>
+        <input id="new-customer-name" name="customer_name" placeholder="Например, Иван Петров" value="{{.CustomerName}}" maxlength="200" autocomplete="off" required>
+      </div>
+      <div class="field"><label for="new-phone">Телефон</label><input id="new-phone" type="tel" name="phone" placeholder="+7 999 000 00 00" value="{{.Phone}}" required></div>
+    </div>
+    <div class="field"><label for="new-dropoff" data-address-label>{{if .Direction.ToAirport}}Адрес забора{{else}}Адрес высадки{{end}}</label><input id="new-dropoff" name="dropoff" placeholder="Ленинский пр., 26" value="{{.Dropoff}}" required></div>
+    <div class="field" data-pickup-field {{if not .Direction.ToAirport}}hidden{{end}}><label for="new-pickup">Время забора (необязательно, UTC+7)</label><input type="datetime-local" name="pickup_at" id="new-pickup" value="{{.Pickup}}"><span class="note">Можно назначить позже в заявке.</span></div>
     {{if .AcceptedBy}}<div class="note" style="margin:0 0 12px">Принимает: <b>{{.AcceptedBy}}</b></div>{{end}}
     <button class="btn" type="submit">Сохранить заявку</button>
   </form>
+</div>
 </div>
 {{template "layout-foot" .}}
 {{end}}

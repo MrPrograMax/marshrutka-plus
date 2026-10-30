@@ -75,7 +75,7 @@ jobs:
             --data 'login=admin&password=admin12345' http://127.0.0.1:8080/login
           curl --fail --silent --show-error -L -b "$RUNNER_TEMP/session.cookies" \
             -o "$RUNNER_TEMP/board.html" http://127.0.0.1:8080/
-          grep -q 'Доска прилётов' "$RUNNER_TEMP/board.html"
+          grep -q 'Поездки из аэропорта' "$RUNNER_TEMP/board.html"
           grep -q 'Звонки и сообщения отключены' "$RUNNER_TEMP/board.html"
 
       - name: Compose diagnostics

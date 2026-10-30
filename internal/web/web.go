@@ -3,15 +3,19 @@ package web
 
 import (
 	"bytes"
+	"crypto/rand"
 	"embed"
 	"errors"
 	"html/template"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MrPrograMax/marshrutka-plus/internal/analytics"
+	"github.com/MrPrograMax/marshrutka-plus/internal/flightstatus"
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
 	"github.com/MrPrograMax/marshrutka-plus/internal/notify"
 	"github.com/MrPrograMax/marshrutka-plus/internal/repositories"
@@ -45,6 +49,7 @@ type Deps struct {
 	Analytics     *analytics.Service
 	Notify        *notify.Service
 	NotifyDemo    bool
+	BoardViews    map[flightstatus.BoardMode]*flightstatus.Feed
 
 	SessionTTL    time.Duration // время жизни сессии
 	SecureCookies bool          // Secure на куки сессии (true за TLS-прокси)
@@ -90,20 +95,32 @@ func (s *Server) Register(mux *http.ServeMux) {
 
 	// Диспетчерская — оператор/менеджер/супер.
 	mux.HandleFunc("GET /", s.guard(dispatchRoles, s.board))
+	mux.HandleFunc("GET /airport", s.guard(dispatchRoles, s.airport))
 	mux.HandleFunc("GET /flights/{id}", s.guard(dispatchRoles, s.flightDetail))
 	mux.HandleFunc("GET /bookings/new", s.guard(dispatchRoles, s.newForm))
 	mux.HandleFunc("POST /bookings", s.guard(dispatchRoles, s.createBooking))
+	mux.HandleFunc("GET /bookings/{id}/edit", s.guard(dispatchRoles, s.editBooking))
+	mux.HandleFunc("POST /bookings/{id}/edit", s.guard(dispatchRoles, s.editBooking))
 	mux.HandleFunc("POST /bookings/{id}/status", s.guard(dispatchRoles, s.changeStatus))
 	mux.HandleFunc("POST /bookings/{id}/dispatch", s.guard(dispatchRoles, s.assignBooking))
 	mux.HandleFunc("POST /flights/{id}/dispatches", s.guard(dispatchRoles, s.createDispatch))
+	mux.HandleFunc("POST /flights/{id}/allocate", s.guard(dispatchRoles, s.autoAllocate))
+	mux.HandleFunc("GET /dispatches/{id}/edit", s.guard(dispatchRoles, s.editDispatch))
+	mux.HandleFunc("POST /dispatches/{id}/edit", s.guard(dispatchRoles, s.editDispatch))
+	mux.HandleFunc("POST /dispatches/{id}/route", s.guard(dispatchRoles, s.moveStop))
+	mux.HandleFunc("GET /dispatches/{id}", s.guard(dispatchRoles, s.tripManifest))
 	mux.HandleFunc("POST /dispatches/{id}/status", s.guard(dispatchRoles, s.changeDispatchStatus))
 	mux.HandleFunc("POST /notifications/{id}/retry", s.guard(dispatchRoles, s.retryNotification))
 
 	// Управление парком — менеджер/супер.
 	mux.HandleFunc("GET /fleet", s.guard(fleetRoles, s.fleet))
 	mux.HandleFunc("POST /vehicles", s.guard(fleetRoles, s.createVehicle))
+	mux.HandleFunc("GET /vehicles/{id}/edit", s.guard(fleetRoles, s.editVehicle))
+	mux.HandleFunc("POST /vehicles/{id}/edit", s.guard(fleetRoles, s.editVehicle))
 	mux.HandleFunc("POST /vehicles/{id}/active", s.guard(fleetRoles, s.toggleVehicle))
 	mux.HandleFunc("POST /drivers", s.guard(fleetRoles, s.createDriver))
+	mux.HandleFunc("GET /drivers/{id}/edit", s.guard(fleetRoles, s.editDriver))
+	mux.HandleFunc("POST /drivers/{id}/edit", s.guard(fleetRoles, s.editDriver))
 	mux.HandleFunc("POST /drivers/{id}/active", s.guard(fleetRoles, s.toggleDriver))
 
 	// Управление учётками — менеджер/супер (тонкая иерархия — в самих обработчиках).
@@ -177,8 +194,48 @@ type boardFlight struct {
 
 type boardData struct {
 	page
-	Date    string
-	Flights []boardFlight
+	Direction             models.FlightDirection
+	DateISO               string
+	TodayISO, TomorrowISO string
+	Date                  string
+	Flights               []boardFlight
+}
+
+type airportData struct {
+	page
+	View         string
+	ViewLabel    string
+	AirportLabel string
+	Enabled      bool
+	UpdatedAt    string
+	Failed       bool
+	Arrivals     []flightstatus.Arrival
+}
+
+func (s *Server) airport(w http.ResponseWriter, r *http.Request) {
+	mode := flightstatus.BoardMode(r.URL.Query().Get("view"))
+	label, airportLabel := "Прилёты", "Откуда"
+	switch mode {
+	case flightstatus.BoardDepartures:
+		label, airportLabel = "Вылеты", "Куда"
+	case flightstatus.BoardAll:
+		label, airportLabel = "Все рейсы", "Аэропорт"
+	default:
+		mode = flightstatus.BoardArrivals
+	}
+	feed := s.d.BoardViews[mode]
+	data := airportData{page: s.page(r, "Табло Алыкеля", "airport"), Enabled: feed != nil,
+		View: string(mode), ViewLabel: label, AirportLabel: airportLabel}
+	if feed != nil {
+		snapshot := feed.Snapshot()
+		data.Arrivals = snapshot.Arrivals
+		data.Failed = snapshot.Failed
+		if !snapshot.UpdatedAt.IsZero() {
+			data.UpdatedAt = snapshot.UpdatedAt.In(krat).Format("02.01.2006 15:04:05")
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	s.render(w, "airport", data)
 }
 
 type regionGroup struct {
@@ -188,8 +245,9 @@ type regionGroup struct {
 
 // dispatchOption — подача как вариант распределения заявки (для селекта).
 type dispatchOption struct {
-	ID    int64
-	Label string
+	ID     int64
+	Label  string
+	Status models.DispatchStatus
 }
 
 // dispatchView — подача рейса с раскрытыми машиной, водителем и заполненностью.
@@ -203,41 +261,54 @@ type dispatchView struct {
 // bookingRow — данные строки заявки: сама заявка, подачи рейса для распределения
 // и статус доставки уведомления «подана» (nil, если не планировалось).
 type bookingRow struct {
-	B          models.Booking
-	Dispatches []dispatchOption
-	Notify     *models.Notification
+	B              models.Booking
+	Dispatches     []dispatchOption
+	Notify         *models.Notification
+	Message, Error string
 }
 
 type flightData struct {
 	page
-	F             models.Flight
-	Regions       []regionGroup
-	Dispatches    []dispatchView                 // блок подач рейса
-	Options       []dispatchOption               // подачи-варианты для распределения заявок
-	AvailVehicles []models.Vehicle               // активные машины, ещё не поданные на рейс
-	Drivers       []models.Driver                // активные водители
-	Notes         map[int64]*models.Notification // статус доставки по booking_id
+	WindowStart, WindowEnd string
+	FocusID                int64
+	Message, Error         string
+	F                      models.Flight
+	Regions                []regionGroup
+	Dispatches             []dispatchView                 // блок подач рейса
+	Options                []dispatchOption               // подачи-варианты для распределения заявок
+	AvailVehicles          []models.Vehicle               // активные машины, ещё не поданные на рейс
+	Drivers                []models.Driver                // активные водители
+	Notes                  map[int64]*models.Notification // статус доставки по booking_id
 }
 
 type newData struct {
 	page
-	DateISO    string
-	Scheduled  string
-	Airline    string
-	Number     string
-	Seats      string
-	Region     string
-	Phone      string
-	Dropoff    string
-	AcceptedBy string
-	Error      string
+	Direction    models.FlightDirection
+	Pickup       string
+	RequestKey   string
+	DateISO      string
+	Scheduled    string
+	Airline      string
+	Number       string
+	Seats        string
+	Region       string
+	CustomerName string
+	Phone        string
+	Dropoff      string
+	AcceptedBy   string
+	Error        string
 }
 
 type fleetData struct {
 	page
-	Vehicles []models.Vehicle
-	Drivers  []models.Driver
-	Error    string
+	Vehicles     []models.Vehicle
+	Drivers      []models.Driver
+	Error        string
+	View         string
+	Query        string
+	Total        int
+	Archived     bool
+	ArchiveCount int
 }
 
 func (s *Server) board(w http.ResponseWriter, r *http.Request) {
@@ -245,7 +316,8 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	date := time.Now().In(krat)
+	today := time.Now().In(krat)
+	date := today
 	if q := r.URL.Query().Get("date"); q != "" {
 		if d, err := time.ParseInLocation("2006-01-02", q, krat); err == nil {
 			date = d
@@ -256,8 +328,12 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "список рейсов", err)
 		return
 	}
+	direction := parseDirection(r.URL.Query().Get("direction"))
 	rows := make([]boardFlight, 0, len(flights))
 	for _, f := range flights {
+		if f.Direction.ToAirport() != direction.ToAirport() {
+			continue
+		}
 		n, err := s.d.Bookings.CountByFlight(r.Context(), f.ID)
 		if err != nil {
 			s.fail(w, "счётчик заявок", err)
@@ -265,7 +341,7 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, boardFlight{F: f, Bookings: n})
 	}
-	s.render(w, "board", boardData{page: s.page(r, "Доска", "board"), Date: date.Format("02.01.2006"), Flights: rows})
+	s.render(w, "board", boardData{page: s.page(r, "Доска", "board"), Date: date.Format("02.01.2006"), DateISO: date.Format("2006-01-02"), TodayISO: today.Format("2006-01-02"), TomorrowISO: today.AddDate(0, 0, 1).Format("2006-01-02"), Direction: direction, Flights: rows})
 }
 
 func (s *Server) flightDetail(w http.ResponseWriter, r *http.Request) {
@@ -274,6 +350,15 @@ func (s *Server) flightDetail(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	focusID, _ := strconv.ParseInt(r.URL.Query().Get("assigned"), 10, 64)
+	msg := ""
+	if focusID > 0 {
+		msg = "Назначение машины сохранено. Статус заявки не изменён."
+	}
+	s.renderFlight(w, r, id, focusID, msg, "")
+}
+
+func (s *Server) renderFlight(w http.ResponseWriter, r *http.Request, id, focusID int64, message, errorMessage string) {
 	f, err := s.d.Flights.Get(r.Context(), id)
 	if errors.Is(err, repositories.ErrNotFound) {
 		http.NotFound(w, r)
@@ -288,13 +373,28 @@ func (s *Server) flightDetail(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "заявки рейса", err)
 		return
 	}
-	data := flightData{page: s.page(r, f.Airline+" "+f.Number, "board"), F: *f, Regions: groupByRegion(bookings)}
+	data := flightData{page: s.page(r, f.Airline+" "+f.Number, "board"), F: *f, Regions: groupByRegion(bookings), FocusID: focusID, Message: message, Error: errorMessage}
 	if err := s.fillDispatchData(r, &data, id, bookings); err != nil {
 		s.fail(w, "подачи рейса", err)
 		return
 	}
+	data.WindowStart, data.WindowEnd = r.FormValue("starts_at"), r.FormValue("ends_at")
+	if f.Direction.ToAirport() {
+		for i, j := 0, len(data.Regions)-1; i < j; i, j = i+1, j-1 {
+			data.Regions[i], data.Regions[j] = data.Regions[j], data.Regions[i]
+		}
+	}
 	data.Notes = s.notesByFlight(r, id)
 	s.render(w, "flight", data)
+}
+
+// Row добавляет результат последнего действия к нужной заявке.
+func (f flightData) Row(b models.Booking) bookingRow {
+	row := bookingRow{B: b, Dispatches: f.Options, Notify: f.Notes[b.ID]}
+	if b.ID == f.FocusID {
+		row.Message, row.Error = f.Message, f.Error
+	}
+	return row
 }
 
 // notesByFlight собирает статус доставки уведомлений по booking_id (последнее
@@ -344,7 +444,7 @@ func (s *Server) fillDispatchData(r *http.Request, data *flightData, flightID in
 	// Заполненность подачи = сумма мест распределённых в неё заявок.
 	assigned := make(map[int64]int)
 	for _, b := range bookings {
-		if b.DispatchID != nil {
+		if b.DispatchID != nil && b.Status.OccupiesSeats() {
 			assigned[*b.DispatchID] += b.Seats
 		}
 	}
@@ -355,10 +455,7 @@ func (s *Server) fillDispatchData(r *http.Request, data *flightData, flightID in
 		data.Dispatches = append(data.Dispatches, dispatchView{
 			D: d, Vehicle: vehByID[d.VehicleID], Driver: drvByID[d.DriverID], Assigned: assigned[d.ID],
 		})
-		// Распределять можно только в ещё живые подачи (не завершённые/отменённые).
-		if d.Status == models.DispatchPlanned || d.Status == models.DispatchDispatched {
-			data.Options = append(data.Options, dispatchOption{ID: d.ID, Label: dispatchLabel(vehByID[d.VehicleID], drvByID[d.DriverID])})
-		}
+		data.Options = append(data.Options, dispatchOption{ID: d.ID, Label: dispatchLabel(vehByID[d.VehicleID], drvByID[d.DriverID]), Status: d.Status})
 	}
 
 	for _, v := range vehicles {
@@ -385,6 +482,7 @@ func dispatchLabel(v models.Vehicle, d models.Driver) string {
 
 func (s *Server) newForm(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "new", newData{
+		RequestKey: rand.Text(), Direction: parseDirection(r.URL.Query().Get("direction")),
 		page:       s.page(r, "Приём заявки", "new"),
 		DateISO:    time.Now().In(krat).Format("2006-01-02"),
 		Scheduled:  "07:45",
@@ -411,18 +509,34 @@ func (s *Server) createBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	form := newData{
-		page:       s.page(r, "Приём заявки", "new"),
-		DateISO:    r.FormValue("flight_date"),
-		Scheduled:  r.FormValue("scheduled"),
-		Airline:    r.FormValue("airline"),
-		Number:     r.FormValue("number"),
-		Seats:      r.FormValue("seats"),
-		Region:     r.FormValue("region"),
-		Phone:      r.FormValue("phone"),
-		Dropoff:    r.FormValue("dropoff"),
-		AcceptedBy: acceptedName(r), // кто принял — вошедший оператор, не поле формы
+		RequestKey: r.FormValue("request_key"),
+		Direction:  parseDirection(r.FormValue("direction")), Pickup: r.FormValue("pickup_at"),
+		page:         s.page(r, "Приём заявки", "new"),
+		DateISO:      r.FormValue("flight_date"),
+		Scheduled:    r.FormValue("scheduled"),
+		Airline:      r.FormValue("airline"),
+		Number:       r.FormValue("number"),
+		Seats:        r.FormValue("seats"),
+		Region:       r.FormValue("region"),
+		CustomerName: strings.TrimSpace(r.FormValue("customer_name")),
+		Phone:        r.FormValue("phone"),
+		Dropoff:      r.FormValue("dropoff"),
+		AcceptedBy:   acceptedName(r), // кто принял — вошедший оператор, не поле формы
 	}
 
+	if len(form.RequestKey) < 26 || len(form.RequestKey) > 128 || strings.Trim(form.RequestKey, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") != "" {
+		form.RequestKey = rand.Text()
+		s.renderErr(w, form, "Форма устарела. Проверьте данные и отправьте заявку ещё раз.")
+		return
+	}
+	if form.CustomerName == "" {
+		s.renderErr(w, form, "Укажите, на чьё имя заявка: достаточно имени или фамилии.")
+		return
+	}
+	if utf8.RuneCountInString(form.CustomerName) > 200 {
+		s.renderErr(w, form, "Имя заказчика должно быть не длиннее 200 символов.")
+		return
+	}
 	seats, err := strconv.Atoi(form.Seats)
 	if err != nil || seats < 1 {
 		s.renderErr(w, form, "Число мест должно быть положительным.")
@@ -435,32 +549,58 @@ func (s *Server) createBooking(w http.ResponseWriter, r *http.Request) {
 	}
 	hm, err := time.Parse("15:04", form.Scheduled)
 	if err != nil {
-		s.renderErr(w, form, "Неверное время прилёта.")
+		s.renderErr(w, form, "Неверное время авиарейса.")
 		return
 	}
 	scheduledAt := time.Date(date.Year(), date.Month(), date.Day(), hm.Hour(), hm.Minute(), 0, 0, krat)
+	airline, valid := normalizeAirline(form.Airline)
+	if !valid {
+		s.renderErr(w, form, "Выберите авиакомпанию из подсказок или введите её код из двух латинских букв или цифр, например Y7.")
+		return
+	}
 
+	if raw := r.FormValue("direction"); raw != "" && raw != "arrival" && raw != "departure" {
+		s.renderErr(w, form, "Выберите направление поездки.")
+		return
+	}
+	pickup, err := parsePickup(form.Pickup, form.Direction, scheduledAt)
+	if err != nil {
+		s.renderErr(w, form, planningError(err))
+		return
+	}
 	flightID, err := s.d.Flights.Upsert(r.Context(), &models.Flight{
-		Airline:     form.Airline,
+		Direction:   form.Direction,
+		Airline:     airline,
 		Number:      form.Number,
 		FlightDate:  date,
 		ScheduledAt: scheduledAt,
 	})
 	if err != nil {
-		s.renderErr(w, form, "Не удалось сохранить рейс: "+err.Error())
+		if errors.Is(err, repositories.ErrInvalidWindow) {
+			s.renderErr(w, form, "Это время вылета конфликтует с уже назначенным забором или поездкой. Проверьте время рейса.")
+		} else {
+			s.renderErr(w, form, "Не удалось сохранить рейс. Проверьте данные и повторите попытку.")
+		}
 		return
 	}
 	if _, err := s.d.Bookings.Create(r.Context(), &models.Booking{
-		FlightID:    flightID,
-		Seats:       seats,
-		Phone:       form.Phone,
-		DropoffAddr: form.Dropoff,
-		Region:      models.Region(form.Region),
-		Channel:     models.ChannelPhone,
-		Status:      models.StatusNew,
-		AcceptedBy:  form.AcceptedBy,
+		RequestKey:   form.RequestKey,
+		PickupAt:     pickup,
+		FlightID:     flightID,
+		Seats:        seats,
+		CustomerName: form.CustomerName,
+		Phone:        form.Phone,
+		DropoffAddr:  form.Dropoff,
+		Region:       models.Region(form.Region),
+		Channel:      models.ChannelPhone,
+		Status:       models.StatusNew,
+		AcceptedBy:   form.AcceptedBy,
 	}); err != nil {
-		s.renderErr(w, form, "Не удалось сохранить заявку: "+err.Error())
+		if errors.Is(err, repositories.ErrRequestReused) {
+			s.renderErr(w, form, "Эта форма уже отправлена. Проверьте заявку на доске. Для ещё одной заявки откройте раздел «Принять заявку» заново.")
+		} else {
+			s.renderErr(w, form, "Не удалось сохранить заявку. Попробуйте ещё раз.")
+		}
 		return
 	}
 	http.Redirect(w, r, "/flights/"+strconv.FormatInt(flightID, 10), http.StatusSeeOther)
@@ -481,26 +621,19 @@ func (s *Server) changeStatus(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "заявка", err)
 		return
 	}
-	// Недопустимый переход сервис отклонит; кнопки и так показывают только допустимые.
-	if err := s.d.Booking.SetStatus(r.Context(), id, models.BookingStatus(r.FormValue("status"))); err != nil {
-		slog.Warn("смена статуса заявки отклонена", "booking", id, "err", err)
+	version, parseErr := time.Parse(time.RFC3339Nano, r.FormValue("version"))
+	var changeErr error
+	if parseErr != nil {
+		changeErr = repositories.ErrBookingConflict
+	} else {
+		changeErr = s.d.Booking.SetStatus(r.Context(), id, models.BookingStatus(r.FormValue("status")), version)
 	}
-
-	// HTMX-запрос → возвращаем обновлённую строку заявки для partial-swap.
-	if r.Header.Get("HX-Request") == "true" {
-		updated, err := s.d.Bookings.Get(r.Context(), id)
-		if err != nil {
-			updated = b
-		}
-		s.render(w, "booking-row", bookingRow{
-			B:          *updated,
-			Dispatches: s.dispatchOptions(r, updated.FlightID),
-			Notify:     s.notesByFlight(r, updated.FlightID)[updated.ID],
-		})
+	if r.Header.Get("HX-Request") == "true" || changeErr != nil {
+		s.renderFlight(w, r, b.FlightID, id, "", bookingMutationError(changeErr))
 		return
 	}
 	// Без JS — обычный редирект на карточку рейса.
-	http.Redirect(w, r, "/flights/"+strconv.FormatInt(b.FlightID, 10), http.StatusSeeOther)
+	http.Redirect(w, r, "/flights/"+strconv.FormatInt(b.FlightID, 10)+"#booking-"+strconv.FormatInt(id, 10), http.StatusSeeOther)
 }
 
 // assignBooking распределяет заявку в подачу или снимает распределение
@@ -520,17 +653,27 @@ func (s *Server) assignBooking(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "заявка", err)
 		return
 	}
+	version, versionErr := time.Parse(time.RFC3339Nano, r.FormValue("version"))
+	var assignErr error
 	raw := r.FormValue("dispatch_id")
-	if raw == "" {
-		if err := s.d.Dispatch.Unassign(r.Context(), id); err != nil {
-			slog.Warn("снятие распределения отклонено", "booking", id, "err", err)
-		}
+	if versionErr != nil {
+		assignErr = repositories.ErrBookingConflict
+	} else if raw == "" {
+		assignErr = s.d.Dispatch.Unassign(r.Context(), id, version)
 	} else if dispatchID, convErr := strconv.ParseInt(raw, 10, 64); convErr == nil {
-		if err := s.d.Dispatch.Assign(r.Context(), id, dispatchID); err != nil {
-			slog.Warn("распределение заявки отклонено", "booking", id, "dispatch", dispatchID, "err", err)
-		}
+		assignErr = s.d.Dispatch.Assign(r.Context(), id, dispatchID, version)
+	} else {
+		assignErr = convErr
 	}
-	http.Redirect(w, r, "/flights/"+strconv.FormatInt(b.FlightID, 10), http.StatusSeeOther)
+	if assignErr != nil {
+		s.renderFlight(w, r, b.FlightID, id, "", bookingMutationError(assignErr))
+		return
+	}
+	if r.Header.Get("HX-Request") == "true" {
+		s.renderFlight(w, r, b.FlightID, id, "Назначение машины сохранено. Статус заявки не изменён.", "")
+		return
+	}
+	http.Redirect(w, r, "/flights/"+strconv.FormatInt(b.FlightID, 10)+"?assigned="+strconv.FormatInt(id, 10)+"#booking-"+strconv.FormatInt(id, 10), http.StatusSeeOther)
 }
 
 // retryNotification повторно арминует уведомление (оператор «добивает тишину»,
@@ -579,7 +722,10 @@ func (s *Server) renderFleet(w http.ResponseWriter, r *http.Request, msg string)
 		s.fail(w, "список водителей", err)
 		return
 	}
-	s.render(w, "fleet", fleetData{page: s.page(r, "Парк", "fleet"), Vehicles: vehicles, Drivers: drivers, Error: msg})
+	data := filterFleet(vehicles, drivers, r.FormValue("view"), r.FormValue("q"), r.FormValue("archive") == "1")
+	data.page = s.page(r, "Парк", "fleet")
+	data.Error = msg
+	s.render(w, "fleet", data)
 }
 
 func (s *Server) createVehicle(w http.ResponseWriter, r *http.Request) {
@@ -593,21 +739,21 @@ func (s *Server) createVehicle(w http.ResponseWriter, r *http.Request) {
 		s.renderFleet(w, r, "Не удалось добавить машину: "+err.Error())
 		return
 	}
-	http.Redirect(w, r, "/fleet", http.StatusSeeOther)
+	http.Redirect(w, r, fleetURL("vehicles", r.FormValue("q"), r.FormValue("archive") == "1"), http.StatusSeeOther)
 }
 
 func (s *Server) createDriver(w http.ResponseWriter, r *http.Request) {
 	name := r.FormValue("name")
 	phone := r.FormValue("phone")
 	if name == "" || phone == "" {
-		s.renderFleet(w, r, "Укажите имя и телефон водителя.")
+		s.renderFleet(w, r, "Укажите ФИО и телефон водителя.")
 		return
 	}
 	if _, err := s.d.Drivers.Create(r.Context(), &models.Driver{Name: name, Phone: phone}); err != nil {
 		s.renderFleet(w, r, "Не удалось добавить водителя: "+err.Error())
 		return
 	}
-	http.Redirect(w, r, "/fleet", http.StatusSeeOther)
+	http.Redirect(w, r, fleetURL("drivers", r.FormValue("q"), r.FormValue("archive") == "1"), http.StatusSeeOther)
 }
 
 func (s *Server) toggleVehicle(w http.ResponseWriter, r *http.Request) {
@@ -617,9 +763,14 @@ func (s *Server) toggleVehicle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.d.Vehicles.SetActive(r.Context(), id, r.FormValue("active") == "true"); err != nil {
-		slog.Warn("переключение машины отклонено", "vehicle", id, "err", err)
+		if errors.Is(err, repositories.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		s.renderFleet(w, r, "Не удалось изменить состояние машины. Попробуйте ещё раз.")
+		return
 	}
-	http.Redirect(w, r, "/fleet", http.StatusSeeOther)
+	http.Redirect(w, r, fleetURL("vehicles", r.FormValue("q"), r.FormValue("archive") == "1"), http.StatusSeeOther)
 }
 
 func (s *Server) toggleDriver(w http.ResponseWriter, r *http.Request) {
@@ -629,25 +780,14 @@ func (s *Server) toggleDriver(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.d.Drivers.SetActive(r.Context(), id, r.FormValue("active") == "true"); err != nil {
-		slog.Warn("переключение водителя отклонено", "driver", id, "err", err)
-	}
-	http.Redirect(w, r, "/fleet", http.StatusSeeOther)
-}
-
-func (s *Server) createDispatch(w http.ResponseWriter, r *http.Request) {
-	flightID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		http.NotFound(w, r)
+		if errors.Is(err, repositories.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		s.renderFleet(w, r, "Не удалось изменить состояние водителя. Попробуйте ещё раз.")
 		return
 	}
-	vehicleID, err1 := strconv.ParseInt(r.FormValue("vehicle_id"), 10, 64)
-	driverID, err2 := strconv.ParseInt(r.FormValue("driver_id"), 10, 64)
-	if err1 == nil && err2 == nil {
-		if _, err := s.d.Dispatch.Create(r.Context(), flightID, vehicleID, driverID); err != nil {
-			slog.Warn("подача машины отклонена", "flight", flightID, "vehicle", vehicleID, "err", err)
-		}
-	}
-	http.Redirect(w, r, "/flights/"+strconv.FormatInt(flightID, 10), http.StatusSeeOther)
+	http.Redirect(w, r, fleetURL("drivers", r.FormValue("q"), r.FormValue("archive") == "1"), http.StatusSeeOther)
 }
 
 func (s *Server) changeDispatchStatus(w http.ResponseWriter, r *http.Request) {
@@ -666,8 +806,14 @@ func (s *Server) changeDispatchStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	newStatus := models.DispatchStatus(r.FormValue("status"))
-	if err := s.d.Dispatch.SetStatus(r.Context(), id, newStatus); err != nil {
-		slog.Warn("смена статуса подачи отклонена", "dispatch", id, "err", err)
+	version, versionErr := time.Parse(time.RFC3339Nano, r.FormValue("version"))
+	if versionErr != nil {
+		s.renderFlight(w, r, d.FlightID, 0, "", "Подача изменилась. Проверьте актуальные данные и повторите действие.")
+		return
+	}
+	if err := s.d.Dispatch.SetStatus(r.Context(), id, newStatus, version); err != nil {
+		s.renderFlight(w, r, d.FlightID, 0, "", "Не удалось изменить подачу. Проверьте её актуальное состояние.")
+		return
 	} else if newStatus == models.DispatchDispatched && s.d.Notify != nil {
 		// Машина подъехала → планируем каскад «подана» пассажирам этой подачи.
 		if n, err := s.d.Notify.ScheduleForDispatch(r.Context(), id); err != nil {
@@ -679,7 +825,7 @@ func (s *Server) changeDispatchStatus(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/flights/"+strconv.FormatInt(d.FlightID, 10), http.StatusSeeOther)
 }
 
-// dispatchOptions возвращает живые подачи рейса как варианты распределения.
+// dispatchOptions возвращает подачи рейса, включая завершённые для показа назначения.
 // Используется при HTMX-перерисовке строки заявки.
 func (s *Server) dispatchOptions(r *http.Request, flightID int64) []dispatchOption {
 	dispatches, err := s.d.Dispatches.ListByFlight(r.Context(), flightID)
@@ -688,12 +834,9 @@ func (s *Server) dispatchOptions(r *http.Request, flightID int64) []dispatchOpti
 	}
 	var opts []dispatchOption
 	for _, d := range dispatches {
-		if d.Status != models.DispatchPlanned && d.Status != models.DispatchDispatched {
-			continue
-		}
 		v, _ := s.d.Vehicles.Get(r.Context(), d.VehicleID)
 		dr, _ := s.d.Drivers.Get(r.Context(), d.DriverID)
-		opts = append(opts, dispatchOption{ID: d.ID, Label: dispatchLabel(deref(v), deref(dr))})
+		opts = append(opts, dispatchOption{ID: d.ID, Label: dispatchLabel(deref(v), deref(dr)), Status: d.Status})
 	}
 	return opts
 }
@@ -747,6 +890,29 @@ func (s *Server) fail(w http.ResponseWriter, what string, err error) {
 
 func funcs() template.FuncMap {
 	return template.FuncMap{
+		"dtInput": localInput,
+		"dt": func(t *time.Time) string {
+			if t == nil {
+				return "Не задано"
+			}
+			return t.In(krat).Format("02.01 15:04")
+		},
+		"directionRu": func(d models.FlightDirection) string {
+			if d.ToAirport() {
+				return "В аэропорт"
+			}
+			return "Из аэропорта"
+		},
+		"help":       func(id, label, text string) helpText { return helpText{ID: id, Label: label, Text: text} },
+		"bkHelp":     bookingHelp,
+		"bkAction":   bookingAction,
+		"dispAction": dispatchAction,
+		"boardTime": func(t time.Time) string {
+			if t.IsZero() {
+				return "—"
+			}
+			return t.In(krat).Format("02.01 15:04")
+		},
 		"hm": func(t time.Time) string { return t.In(krat).Format("15:04") },
 		"hmp": func(t *time.Time) string {
 			if t == nil {

@@ -48,13 +48,17 @@ func TestSync(t *testing.T) {
 		day: []models.Flight{
 			{ID: 1, Airline: "S7", Number: "2581"},
 			{ID: 2, Airline: "Y7", Number: "103"},
+			{ID: 3, Airline: "Y7", Number: "103", Direction: models.Departure},
 		},
 		updates: map[int64]flightUpdate{},
 	}
 	board := fakeBoard{arrivals: []Arrival{
+		{Airline: "Y7", Number: "103", Scheduled: sched, SourceStatus: "Уточните позже"}, // неизвестный статус не записывается
 		{Airline: "S7", Number: "2581", Status: models.FlightLanded, Scheduled: sched},
 		{Airline: "Y7", Number: "103", Status: models.FlightDelayed, Scheduled: sched, Estimated: &eta},
-		{Airline: "U6", Number: "999", Status: models.FlightLanded, Scheduled: sched}, // нет такого рейса
+		{Airline: "U6", Number: "999", Status: models.FlightLanded, Scheduled: sched},                   // нет такого рейса
+		{Airline: "Y7", Number: "103", Status: models.FlightLanded, Scheduled: sched.AddDate(0, 0, -1)}, // вчерашний рейс
+		{Airline: "Y7", Number: "103", Status: models.FlightLanded},                                     // неизвестная дата
 	}}
 
 	n, err := Sync(ctx, board, flights, now)

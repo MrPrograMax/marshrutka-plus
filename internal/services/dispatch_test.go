@@ -22,7 +22,7 @@ func (f *fakeDispatchRepo) Get(context.Context, int64) (*models.Dispatch, error)
 	d := f.cur
 	return &d, nil
 }
-func (f *fakeDispatchRepo) UpdateStatus(_ context.Context, _ int64, status models.DispatchStatus, dispatchedAt *time.Time) error {
+func (f *fakeDispatchRepo) TransitionStatus(_ context.Context, _ int64, status models.DispatchStatus, dispatchedAt *time.Time, _ time.Time) error {
 	f.updateCalled = true
 	f.gotStatus = status
 	f.gotDispAt = dispatchedAt
@@ -35,7 +35,7 @@ func TestDispatchSetStatus(t *testing.T) {
 	// planned → dispatched: разрешено и проставляет dispatched_at.
 	repo := &fakeDispatchRepo{cur: models.Dispatch{ID: 1, Status: models.DispatchPlanned}}
 	svc := NewDispatchService(repo, nil)
-	if err := svc.SetStatus(ctx, 1, models.DispatchDispatched); err != nil {
+	if err := svc.SetStatus(ctx, 1, models.DispatchDispatched, repo.cur.UpdatedAt); err != nil {
 		t.Fatalf("planned → dispatched должно быть разрешено: %v", err)
 	}
 	if !repo.updateCalled || repo.gotStatus != models.DispatchDispatched {
@@ -48,7 +48,7 @@ func TestDispatchSetStatus(t *testing.T) {
 	// dispatched → completed: разрешено, dispatched_at не трогаем.
 	repo = &fakeDispatchRepo{cur: models.Dispatch{ID: 1, Status: models.DispatchDispatched}}
 	svc = NewDispatchService(repo, nil)
-	if err := svc.SetStatus(ctx, 1, models.DispatchCompleted); err != nil {
+	if err := svc.SetStatus(ctx, 1, models.DispatchCompleted, repo.cur.UpdatedAt); err != nil {
 		t.Fatalf("dispatched → completed должно быть разрешено: %v", err)
 	}
 	if repo.gotDispAt != nil {
@@ -58,7 +58,7 @@ func TestDispatchSetStatus(t *testing.T) {
 	// planned → completed: запрещено, БД не трогаем.
 	repo = &fakeDispatchRepo{cur: models.Dispatch{ID: 1, Status: models.DispatchPlanned}}
 	svc = NewDispatchService(repo, nil)
-	if err := svc.SetStatus(ctx, 1, models.DispatchCompleted); err == nil {
+	if err := svc.SetStatus(ctx, 1, models.DispatchCompleted, repo.cur.UpdatedAt); err == nil {
 		t.Fatal("planned → completed должно быть отклонено")
 	}
 	if repo.updateCalled {

@@ -110,7 +110,11 @@ func setup(t *testing.T, db *sql.DB, arrived time.Time) *harness {
 		t.Fatalf("booking: %v", err)
 	}
 	h.bookingID = bid
-	if err := h.bookings.Assign(ctx, bid, &did); err != nil {
+	booking, err := h.bookings.Get(ctx, bid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.bookings.Assign(ctx, bid, &did, booking.UpdatedAt); err != nil {
 		t.Fatalf("assign: %v", err)
 	}
 	return h
@@ -162,6 +166,21 @@ func TestScheduleTimingAndDeliver(t *testing.T) {
 	list, _ := h.notes.ListByFlight(ctx, h.flightID)
 	if len(list) != 1 || list[0].Status != models.NotifyDelivered || list[0].DeliveredAt == nil {
 		t.Fatalf("уведомление должно быть доставлено: %+v", list)
+	}
+}
+
+func TestDepartureDoesNotScheduleArrivalNotifications(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 10, 30, 8, 0, 0, 0, time.UTC)
+	h := setup(t, db, now)
+	if _, err := db.Exec(`UPDATE flights SET direction='departure' WHERE id=$1`, h.flightID); err != nil {
+		t.Fatal(err)
+	}
+	svc := h.service(nil, DefaultConfig(), &now)
+	n, err := svc.ScheduleForDispatch(ctx, h.dispatchID)
+	if err != nil || n != 0 {
+		t.Fatalf("arrival notification for departure: n=%d err=%v", n, err)
 	}
 }
 

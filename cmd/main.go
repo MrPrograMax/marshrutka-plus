@@ -62,6 +62,12 @@ func run(cfg config.Config) error {
 		dispatches := repositories.NewPostgresDispatchRepository(db)
 		users := repositories.NewPostgresUserRepository(db)
 		notifications := repositories.NewPostgresNotificationRepository(db)
+		boardViews := make(map[flightstatus.BoardMode]*flightstatus.Feed)
+		if cfg.BoardURL != "" {
+			for _, mode := range []flightstatus.BoardMode{flightstatus.BoardArrivals, flightstatus.BoardDepartures, flightstatus.BoardAll} {
+				boardViews[mode] = flightstatus.NewFeed(flightstatus.NewNorilskBoard(cfg.BoardURL, mode))
+			}
+		}
 		var notifier *notify.Service
 		if cfg.NotifyDemo {
 			notifier = notify.NewService(notifications, bookings, dispatches, vehicles, flights, stubSenders(), notifyConfig(cfg))
@@ -81,6 +87,7 @@ func run(cfg config.Config) error {
 			Analytics:     analytics.New(db),
 			Notify:        notifier,
 			NotifyDemo:    cfg.NotifyDemo,
+			BoardViews:    boardViews,
 			SessionTTL:    cfg.SessionTTL,
 			SecureCookies: cfg.SecureCookies,
 		})
@@ -90,8 +97,9 @@ func run(cfg config.Config) error {
 		panel.Register(mux)
 
 		// Опрос табло — только если задан BOARD_URL; иначе ручной режим (решение №17).
-		if cfg.BoardURL != "" {
-			startBoardPoller(ctx, flightstatus.NewNorilskBoard(cfg.BoardURL), flights, cfg.BoardInterval)
+		if len(boardViews) > 0 {
+			startBoardPoller(ctx, boardViews[flightstatus.BoardArrivals], flights, cfg.BoardInterval,
+				boardViews[flightstatus.BoardDepartures], boardViews[flightstatus.BoardAll])
 		}
 		// Планировщик каскада «подана» (решения №3, №19).
 		if notifier != nil {
@@ -132,16 +140,19 @@ func run(cfg config.Config) error {
 // startBoardPoller раз в interval подтягивает статусы рейсов с табло на рейсы дня.
 // Ошибки логируются, опрос продолжается — изящная деградация к ручному режиму
 // (решение №17). Останавливается вместе с ctx. ПД в логи не попадают.
-func startBoardPoller(ctx context.Context, board flightstatus.Board, flights repositories.FlightRepository, interval time.Duration) {
+func startBoardPoller(ctx context.Context, board flightstatus.Board, flights repositories.FlightRepository, interval time.Duration, views ...*flightstatus.Feed) {
 	krat := time.FixedZone("KRAT", 7*3600)
 	sync := func() {
 		n, err := flightstatus.Sync(ctx, board, flights, time.Now().In(krat))
 		if err != nil {
 			slog.Warn("синк табло", "err", err)
-			return
-		}
-		if n > 0 {
+		} else if n > 0 {
 			slog.Info("синк табло", "обновлено", n)
+		}
+		for _, view := range views {
+			if _, err := view.Arrivals(ctx); err != nil {
+				slog.Warn("обновление раздела табло", "err", err)
+			}
 		}
 	}
 	go func() {

@@ -19,7 +19,7 @@ export GOOSE_DBSTRING
 
 .PHONY: help build run test vet lint fmt tidy tools \
         migrate-up migrate-down migrate-status migrate-create migrate-reset guard-db \
-        up down down-v clean
+        up down down-v local-up local-down local-status clean
 
 ## help: показать список целей
 help:
@@ -106,3 +106,15 @@ down-v:
 ## clean: удалить артефакты сборки
 clean:
 	rm -rf bin
+
+## local-up: запустить без Docker (Go + PostgreSQL 16), данные в .local/
+local-up:
+	bash scripts/local.sh up
+
+## local-down: остановить локальное приложение и БД, сохранив данные
+local-down:
+	bash scripts/local.sh down
+
+## local-status: проверить локальное приложение и БД
+local-status:
+	bash scripts/local.sh status
