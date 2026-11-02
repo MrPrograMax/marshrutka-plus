@@ -79,8 +79,9 @@ var (
 	reRow   = regexp.MustCompile(`(?is)<tr[^>]*>(.*?)</tr>`)
 	reCell  = regexp.MustCompile(`(?is)<td[^>]*>(.*?)</td>`)
 	reTable = regexp.MustCompile(`(?is)<table\b[^>]*>.*?</table>`)
-	// Подтверждённый ответ источника для пустого раздела вылетов (29.10.2026).
-	reNoDepartures = regexp.MustCompile(`(?is)^\s*<h3>\s*В ближайшее время отправлений не ожидается\s*(?:<br\s*/?>)?\s*</h3>\s*$`)
+	// Источник заменяет пустой раздел заголовком; в «all» оба заголовка идут подряд.
+	// Принимаем только известные сообщения целиком, чтобы не скрыть страницу ошибки.
+	reEmptyBoard = regexp.MustCompile(`(?is)^\s*(?:<h3>\s*В ближайшее время (?:прибывающих рейсов|отправлений) не ожидается\s*(?:<br\s*/?>)?\s*</h3>\s*)+$`)
 )
 
 // parseArrivals разбирает HTML-таблицу табло в строки прилётов. Чистая функция:
@@ -88,7 +89,7 @@ var (
 // «Вылетел» встречается и в разделе прилётов.
 func parseArrivals(body string, now time.Time) ([]Arrival, error) {
 	if !reTable.MatchString(body) {
-		if reNoDepartures.MatchString(body) {
+		if reEmptyBoard.MatchString(body) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("board response has no table")

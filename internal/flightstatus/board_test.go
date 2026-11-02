@@ -48,6 +48,52 @@ func TestParseRejectsNonBoardResponse(t *testing.T) {
 	}
 }
 
+func TestBoardEmptyAndFailedResponses(t *testing.T) {
+	const noArrivals = `<h3>В ближайшее время прибывающих рейсов не ожидается<br></h3>`
+	const noDepartures = `<h3>В ближайшее время отправлений не ожидается<br></h3>`
+	const flight = `<table><tr><td>Уточните позже</td><td>ЮТ 6162</td><td>Красноярск</td><td>2 ноября 20:00</td><td>&nbsp;</td></tr></table>`
+	for _, tc := range []struct {
+		name     string
+		mode     BoardMode
+		body     string
+		status   int
+		wantRows int
+		wantErr  bool
+	}{
+		{"empty arrivals", BoardArrivals, noArrivals, http.StatusOK, 0, false},
+		{"empty departures", BoardDepartures, noDepartures, http.StatusOK, 0, false},
+		{"both empty", BoardAll, noArrivals + noDepartures, http.StatusOK, 0, false},
+		{"empty with whitespace", BoardAll, "\n" + noArrivals + "\n\t" + noDepartures + "\n", http.StatusOK, 0, false},
+		{"departures only", BoardAll, noArrivals + flight, http.StatusOK, 1, false},
+		{"arrivals only", BoardAll, flight + noDepartures, http.StatusOK, 1, false},
+		{"server error", BoardArrivals, noArrivals, http.StatusInternalServerError, 0, true},
+		{"blank response", BoardArrivals, "", http.StatusOK, 0, true},
+		{"unknown page", BoardArrivals, "<h3>Service unavailable</h3>", http.StatusOK, 0, true},
+		{"partial failure", BoardAll, noArrivals + "<h3>Service unavailable</h3>", http.StatusOK, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Официальный источник использует Windows-1251.
+			encoded, err := charmap.Windows1251.NewEncoder().Bytes([]byte(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.FormValue("data") != string(tc.mode) {
+					t.Errorf("expected POST data=%s", tc.mode)
+				}
+				w.Header().Set("Content-Type", "text/html; charset=windows-1251")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write(encoded)
+			}))
+			defer srv.Close()
+			rows, err := NewNorilskBoard(srv.URL, tc.mode).Arrivals(context.Background())
+			if (err != nil) != tc.wantErr || len(rows) != tc.wantRows {
+				t.Fatalf("rows=%d, err=%v; want rows=%d, error=%v", len(rows), err, tc.wantRows, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestEstimateDoesNotOverrideFinalStatus(t *testing.T) {
 	now := time.Date(2026, 7, 19, 8, 0, 0, 0, krat)
 	for _, tc := range []struct {

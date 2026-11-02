@@ -44,23 +44,31 @@ func TestFeedKeepsLastSuccessOnFailure(t *testing.T) {
 	}
 }
 
-func TestFeedClearsDeparturesWhenSourceReportsNone(t *testing.T) {
-	body := `<table><tr><td>Уточните позже</td><td>Y7 4012</td><td>Уфа</td><td>29 октября 19:45</td></tr></table>`
-	feed := NewFeed(sourceFunc(func(context.Context) ([]Arrival, error) {
-		return parseArrivals(body, time.Now())
-	}))
-	if _, err := feed.Arrivals(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if len(feed.Snapshot().Arrivals) != 1 {
-		t.Fatal("fixture flight not cached")
-	}
-	body = "<h3>В ближайшее время отправлений не ожидается<br></h3>\n"
-	if _, err := feed.Arrivals(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if got := feed.Snapshot(); got.Failed || len(got.Arrivals) != 0 || got.UpdatedAt.IsZero() {
-		t.Fatal("empty departures must replace the old cached flight")
+func TestFeedClearsFlightsWhenSourceReportsNone(t *testing.T) {
+	const noArrivals = `<h3>В ближайшее время прибывающих рейсов не ожидается<br></h3>`
+	const noDepartures = `<h3>В ближайшее время отправлений не ожидается<br></h3>`
+	for name, emptyBody := range map[string]string{
+		"arrivals": noArrivals, "departures": noDepartures, "all": noArrivals + noDepartures,
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := `<table><tr><td>Уточните позже</td><td>Y7 4012</td><td>Уфа</td><td>29 октября 19:45</td></tr></table>`
+			feed := NewFeed(sourceFunc(func(context.Context) ([]Arrival, error) {
+				return parseArrivals(body, time.Now())
+			}))
+			if _, err := feed.Arrivals(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(feed.Snapshot().Arrivals) != 1 {
+				t.Fatal("fixture flight not cached")
+			}
+			body = emptyBody
+			if _, err := feed.Arrivals(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got := feed.Snapshot(); got.Failed || len(got.Arrivals) != 0 || got.UpdatedAt.IsZero() {
+				t.Fatal("empty board must replace the old cached flight")
+			}
+		})
 	}
 }
 

@@ -75,6 +75,33 @@ func TestAirportRequiresLogin(t *testing.T) {
 	}
 }
 
+func TestAirportEmptyAndFailedStates(t *testing.T) {
+	s, err := New(Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		data   airportData
+		want   string
+		absent string
+	}{
+		{"empty", airportData{Enabled: true, UpdatedAt: "02.11.2026 17:10:00"}, "В этом разделе табло аэропорта сейчас нет рейсов.", "Не удалось обновить"},
+		{"failed", airportData{Enabled: true, Failed: true}, "Не удалось обновить табло аэропорта.", "сейчас нет рейсов"},
+		{"loading", airportData{Enabled: true}, "Загружаем табло аэропорта", "сейчас нет рейсов"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			if err := s.tmpl.ExecuteTemplate(&buf, "airport", tc.data); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(buf.String(), tc.want) || strings.Contains(buf.String(), tc.absent) {
+				t.Fatalf("expected %q without %q", tc.want, tc.absent)
+			}
+		})
+	}
+}
+
 // TestRenderAuthTemplates исполняет страницы входа и «нет доступа» без БД.
 func TestRenderAuthTemplates(t *testing.T) {
 	s, err := New(Deps{})
