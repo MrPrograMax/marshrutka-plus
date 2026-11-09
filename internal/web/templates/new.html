@@ -6,6 +6,12 @@
   <form method="post" action="/bookings" style="padding:16px">
     <input type="hidden" name="request_key" value="{{.RequestKey}}">
     {{if .Error}}<div class="err" role="alert">{{.Error}}{{if .ExistingFlightID}} <a href="/flights/{{.ExistingFlightID}}/schedule" target="_blank" rel="noopener">Открыть расписание рейса</a>{{end}}</div>{{end}}
+    {{if .Duplicates}}<div class="duplicate-notice" role="alert">
+      <h2>Возможно, заявка уже принята</h2>
+      <p>На этом авиарейсе есть заявки с таким телефоном или именем. Проверьте их перед сохранением.</p>
+      <ul>{{range .Duplicates}}<li><a href="/flights/{{.FlightID}}#booking-{{.ID}}" target="_blank" rel="noopener">Заявка №{{.ID}} · {{.CustomerName}}</a> · {{.Phone}} · мест: {{.Seats}} · {{bkRu .Status}}</li>{{end}}</ul>
+      <p>Для другой семьи или отдельной поездки можно сохранить ещё одну заявку кнопкой внизу.</p>
+    </div>{{end}}
     <div class="field"><label for="new-direction">Направление</label><select id="new-direction" name="direction" data-transfer-direction><option value="arrival"{{if not .Direction.ToAirport}} selected{{end}}>Из аэропорта → по адресам</option><option value="departure"{{if .Direction.ToAirport}} selected{{end}}>С адресов → в аэропорт</option></select></div>
     <div class="row2">
       <div class="field airline-field">
@@ -43,7 +49,7 @@
     <div class="field"><label for="new-dropoff" data-address-label>{{if .Direction.ToAirport}}Адрес забора{{else}}Адрес высадки{{end}}</label><input id="new-dropoff" name="dropoff" placeholder="Ленинский пр., 26" value="{{.Dropoff}}" required></div>
     <div class="field" data-pickup-field {{if not .Direction.ToAirport}}hidden{{end}}><label for="new-pickup">Время забора (необязательно, UTC+7)</label><input type="datetime-local" name="pickup_at" id="new-pickup" value="{{.Pickup}}"><span class="note">Можно назначить позже в заявке.</span></div>
     {{if .AcceptedBy}}<div class="note" style="margin:0 0 12px">Принимает: <b>{{.AcceptedBy}}</b></div>{{end}}
-    <button class="btn" type="submit">Сохранить заявку</button>
+    {{if .Duplicates}}<button class="btn" type="submit" name="duplicate_ack" value="{{.DuplicateToken}}">Проверено: сохранить ещё одну заявку</button> <a class="btn ghost" href="/">Не создавать</a>{{else}}<button class="btn" type="submit">Сохранить заявку</button>{{end}}
   </form>
 </div>
 </div>

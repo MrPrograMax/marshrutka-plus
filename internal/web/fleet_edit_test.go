@@ -82,6 +82,9 @@ func editRequest(t *testing.T, role models.Role, method, path string, values url
 	}
 	mux := http.NewServeMux()
 	server.Register(mux)
+	if method == http.MethodPost && (path == "/vehicles" || path == "/drivers") {
+		values.Set("command_key", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+	}
 	req := httptest.NewRequest(method, path, strings.NewReader(values.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})

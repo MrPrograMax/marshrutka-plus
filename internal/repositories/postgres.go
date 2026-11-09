@@ -191,6 +191,9 @@ func (r *PostgresBookingRepository) CreateWithFlight(ctx context.Context, f *mod
 	if err := checkFlightWindow(ctx, tx, flightID, nil, nil); err != nil {
 		return 0, 0, err
 	}
+	if err := checkDuplicates(ctx, tx, flightID, b, fingerprint); err != nil {
+		return 0, 0, err
+	}
 	booking := *b
 	booking.FlightID = flightID
 	bookingID, err := createBookingTx(ctx, tx, &booking)

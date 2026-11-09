@@ -48,6 +48,8 @@ func parsePickup(raw string, direction models.FlightDirection, departure time.Ti
 }
 func planningError(err error) string {
 	switch {
+	case errors.Is(err, repositories.ErrRequestReused):
+		return commandReusedMessage
 	case errors.Is(err, repositories.ErrPendingPassengers):
 		return "В подаче остались активные заявки. Сначала отметьте результат поездки каждого пассажира или перенесите его в другую машину."
 	case errors.Is(err, repositories.ErrInvalidWindow):

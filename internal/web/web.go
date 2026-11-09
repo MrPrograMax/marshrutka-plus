@@ -109,8 +109,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /bookings/{id}/edit", s.guard(dispatchRoles, s.editBooking))
 	mux.HandleFunc("POST /bookings/{id}/status", s.guard(dispatchRoles, s.changeStatus))
 	mux.HandleFunc("POST /bookings/{id}/dispatch", s.guard(dispatchRoles, s.assignBooking))
-	mux.HandleFunc("POST /flights/{id}/dispatches", s.guard(dispatchRoles, s.createDispatch))
-	mux.HandleFunc("POST /flights/{id}/allocate", s.guard(dispatchRoles, s.autoAllocate))
+	mux.HandleFunc("POST /flights/{id}/dispatches", s.guard(dispatchRoles, s.command(s.createDispatch)))
+	mux.HandleFunc("POST /flights/{id}/allocate", s.guard(dispatchRoles, s.command(s.autoAllocate)))
 	mux.HandleFunc("GET /dispatches/{id}/edit", s.guard(dispatchRoles, s.editDispatch))
 	mux.HandleFunc("POST /dispatches/{id}/edit", s.guard(dispatchRoles, s.editDispatch))
 	mux.HandleFunc("POST /dispatches/{id}/route", s.guard(dispatchRoles, s.moveStop))
@@ -120,11 +120,11 @@ func (s *Server) Register(mux *http.ServeMux) {
 
 	// Управление парком — менеджер/супер.
 	mux.HandleFunc("GET /fleet", s.guard(fleetRoles, s.fleet))
-	mux.HandleFunc("POST /vehicles", s.guard(fleetRoles, s.createVehicle))
+	mux.HandleFunc("POST /vehicles", s.guard(fleetRoles, s.command(s.createVehicle)))
 	mux.HandleFunc("GET /vehicles/{id}/edit", s.guard(fleetRoles, s.editVehicle))
 	mux.HandleFunc("POST /vehicles/{id}/edit", s.guard(fleetRoles, s.editVehicle))
 	mux.HandleFunc("POST /vehicles/{id}/active", s.guard(fleetRoles, s.toggleVehicle))
-	mux.HandleFunc("POST /drivers", s.guard(fleetRoles, s.createDriver))
+	mux.HandleFunc("POST /drivers", s.guard(fleetRoles, s.command(s.createDriver)))
 	mux.HandleFunc("GET /drivers/{id}/edit", s.guard(fleetRoles, s.editDriver))
 	mux.HandleFunc("POST /drivers/{id}/edit", s.guard(fleetRoles, s.editDriver))
 	mux.HandleFunc("POST /drivers/{id}/active", s.guard(fleetRoles, s.toggleDriver))
@@ -288,6 +288,8 @@ type flightData struct {
 }
 
 type newData struct {
+	Duplicates     []models.Booking
+	DuplicateToken string
 	page
 	Direction        models.FlightDirection
 	Pickup           string
@@ -534,7 +536,7 @@ func (s *Server) createBooking(w http.ResponseWriter, r *http.Request) {
 		AcceptedBy:   acceptedName(r), // кто принял — вошедший оператор, не поле формы
 	}
 
-	if len(form.RequestKey) < 26 || len(form.RequestKey) > 128 || strings.Trim(form.RequestKey, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") != "" {
+	if !validRequestKey(form.RequestKey) {
 		form.RequestKey = rand.Text()
 		s.renderErr(w, form, "Форма устарела. Проверьте данные и отправьте заявку ещё раз.")
 		return
@@ -586,7 +588,7 @@ func (s *Server) createBooking(w http.ResponseWriter, r *http.Request) {
 		s.renderErr(w, form, planningError(err))
 		return
 	}
-	_, flightID, err := s.d.Bookings.CreateWithFlight(r.Context(), &models.Flight{
+	_, flightID, err := s.d.Bookings.CreateWithFlight(repositories.WithDuplicateCheck(r.Context(), r.PostForm.Get("duplicate_ack")), &models.Flight{
 		Direction:   form.Direction,
 		Airline:     airline,
 		Number:      form.Number,
@@ -606,7 +608,11 @@ func (s *Server) createBooking(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		var conflict *repositories.FlightScheduleConflict
-		if errors.As(err, &conflict) {
+		var duplicates *repositories.PossibleDuplicates
+		if errors.As(err, &duplicates) {
+			form.Duplicates, form.DuplicateToken = duplicates.Bookings, duplicates.Token
+			s.render(w, "new", form)
+		} else if errors.As(err, &conflict) {
 			form.ExistingFlightID = conflict.FlightID
 			s.renderErr(w, form, "У этого рейса уже указано время "+conflict.ScheduledAt.In(krat).Format("02.01 15:04")+" (UTC+7). Проверьте время в заявке. Расписание рейса меняется отдельно.")
 		} else if errors.Is(err, repositories.ErrFlightCancelled) {
@@ -765,7 +771,9 @@ func (s *Server) createVehicle(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := s.d.Vehicles.Create(r.Context(), &models.Vehicle{Plate: form.Plate, Name: form.Name, Capacity: capacity}); err != nil {
 		msg := "Не удалось добавить машину. Попробуйте ещё раз."
-		if errors.Is(err, repositories.ErrDuplicatePlate) {
+		if errors.Is(err, repositories.ErrRequestReused) {
+			msg = commandReusedMessage
+		} else if errors.Is(err, repositories.ErrDuplicatePlate) {
 			msg = "Машина с таким госномером уже есть в парке или архиве. Укажите другой госномер."
 		}
 		s.renderFleetForm(w, r, msg, form)
@@ -783,7 +791,11 @@ func (s *Server) createDriver(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.d.Drivers.Create(r.Context(), &models.Driver{Name: form.Name, Phone: form.Phone}); err != nil {
-		s.renderFleetForm(w, r, "Не удалось добавить водителя. Попробуйте ещё раз.", form)
+		msg := "Не удалось добавить водителя. Попробуйте ещё раз."
+		if errors.Is(err, repositories.ErrRequestReused) {
+			msg = commandReusedMessage
+		}
+		s.renderFleetForm(w, r, msg, form)
 		return
 	}
 	http.Redirect(w, r, fleetURL("drivers", r.FormValue("q"), r.FormValue("archive") == "1"), http.StatusSeeOther)
@@ -941,7 +953,8 @@ func (s *Server) fail(w http.ResponseWriter, what string, err error) {
 
 func funcs() template.FuncMap {
 	return template.FuncMap{
-		"dtInput": localInput,
+		"commandKey": rand.Text,
+		"dtInput":    localInput,
 		"dt": func(t *time.Time) string {
 			if t == nil {
 				return "Не задано"

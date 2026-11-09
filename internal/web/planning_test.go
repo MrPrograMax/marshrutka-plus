@@ -45,7 +45,8 @@ func TestAutoAllocateWithEmptyForm(t *testing.T) {
 		}
 		mux := http.NewServeMux()
 		s.Register(mux)
-		r := httptest.NewRequest("POST", "/flights/1/allocate", nil)
+		r := httptest.NewRequest("POST", "/flights/1/allocate", strings.NewReader("command_key=ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
 		r.Header.Set("HX-Request", "true")
 		w := httptest.NewRecorder()

@@ -248,6 +248,10 @@ func (r *PostgresDispatchRepository) AutoAllocate(ctx context.Context, flight in
 	if err := lockPlanning(ctx, tx); err != nil {
 		return result, err
 	}
+	receipt, replay, err := readCommand(ctx, tx, "dispatch.allocate", flight, &result)
+	if err != nil || replay {
+		return result, err
+	}
 	if err := checkFlightWindow(ctx, tx, flight, nil, nil); err != nil {
 		return result, err
 	}
@@ -378,7 +382,7 @@ func (r *PostgresDispatchRepository) AutoAllocate(ctx context.Context, flight in
 			return result, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := receipt.commit(ctx, tx, result); err != nil {
 		return AllocationResult{}, err
 	}
 	return result, nil

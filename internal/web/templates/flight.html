@@ -56,6 +56,7 @@
   {{if and .AvailVehicles .Drivers}}
   <details class="manual-planning"><summary>Назначить машину вручную</summary>
   <form method="post" action="/flights/{{.F.ID}}/dispatches" class="dispatch-form">
+    <input type="hidden" name="command_key" value="{{commandKey}}">
     <div class="field" style="margin:0">
       <label>Машина</label>
       <select name="vehicle_id" required>
@@ -86,6 +87,7 @@
 <div class="card" style="margin-top:16px">
  <div class="card-h"><h2>Автоподбор машин</h2>{{template "help" (help "allocation" "Как работает автоподбор" "Подбирает машины для заявок без назначения: сначала меньше машин, затем меньше пустых мест. Учитывает свободные места в запланированных поездках этого рейса. В аэропорт можно объединять районы: приоритет — Талнах, затем Норильск, затем Кайеркан. Из аэропорта районы распределяются отдельно. Группы из одной заявки не разделяются, разные авиарейсы не объединяются, текущие назначения сохраняются. Машина и водитель с другой открытой поездкой недоступны до её завершения или отмены. Поданные машины автоматически не дополняются. Для новых поездок используются активные машины с водителем для автоподбора из парка.")}}</div>
  <form method="post" action="/flights/{{.F.ID}}/allocate" class="planning-form" hx-post="/flights/{{.F.ID}}/allocate" hx-target="#flight-workspace" hx-select="#flight-workspace" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <input type="hidden" name="command_key" value="{{commandKey}}">
   <span class="note">Приоритет: меньше машин, затем меньше пустых мест.</span>
   <button class="btn" type="submit">Распределить автоматически</button>
  </form>

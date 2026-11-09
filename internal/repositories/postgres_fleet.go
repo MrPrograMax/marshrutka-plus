@@ -104,8 +104,17 @@ func (r *PostgresVehicleRepository) Create(ctx context.Context, v *models.Vehicl
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := setAuditActor(ctx, tx); err != nil {
+	if err := lockPlanning(ctx, tx); err != nil {
 		return 0, err
+	}
+	var id int64
+	receipt, replay, err := readCommand(ctx, tx, "vehicle.create", struct {
+		Plate, Name string
+		Capacity    int
+		Driver      *int64
+	}{strings.TrimSpace(v.Plate), v.Name, v.Capacity, v.DefaultDriverID}, &id)
+	if err != nil || replay {
+		return id, err
 	}
 	query, args, err := builder.Insert("vehicles").
 		Columns("plate", "name", "capacity", "default_driver_id").
@@ -115,7 +124,6 @@ func (r *PostgresVehicleRepository) Create(ctx context.Context, v *models.Vehicl
 	if err != nil {
 		return 0, err
 	}
-	var id int64
 	if err := tx.QueryRowContext(ctx, query, args...).Scan(&id); err != nil {
 		var pgerr *pgconn.PgError
 		if errors.As(err, &pgerr) && pgerr.Code == "23505" {
@@ -123,7 +131,7 @@ func (r *PostgresVehicleRepository) Create(ctx context.Context, v *models.Vehicl
 		}
 		return 0, fmt.Errorf("create vehicle: %w", err)
 	}
-	return id, tx.Commit()
+	return id, receipt.commit(ctx, tx, id)
 }
 
 func (r *PostgresVehicleRepository) Get(ctx context.Context, id int64) (*models.Vehicle, error) {
@@ -217,8 +225,13 @@ func (r *PostgresDriverRepository) Create(ctx context.Context, d *models.Driver)
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := setAuditActor(ctx, tx); err != nil {
+	if err := lockPlanning(ctx, tx); err != nil {
 		return 0, err
+	}
+	var id int64
+	receipt, replay, err := readCommand(ctx, tx, "driver.create", struct{ Name, Phone string }{d.Name, d.Phone}, &id)
+	if err != nil || replay {
+		return id, err
 	}
 	query, args, err := builder.Insert("drivers").
 		Columns("name", "phone").
@@ -228,11 +241,10 @@ func (r *PostgresDriverRepository) Create(ctx context.Context, d *models.Driver)
 	if err != nil {
 		return 0, err
 	}
-	var id int64
 	if err := tx.QueryRowContext(ctx, query, args...).Scan(&id); err != nil {
 		return 0, fmt.Errorf("create driver: %w", err)
 	}
-	return id, tx.Commit()
+	return id, receipt.commit(ctx, tx, id)
 }
 
 func (r *PostgresDriverRepository) Get(ctx context.Context, id int64) (*models.Driver, error) {
@@ -310,6 +322,15 @@ func (r *PostgresDispatchRepository) Create(ctx context.Context, d *models.Dispa
 	if err := lockPlanning(ctx, tx); err != nil {
 		return 0, err
 	}
+	var id int64
+	receipt, replay, err := readCommand(ctx, tx, "dispatch.create", struct {
+		Flight, Vehicle, Driver int64
+		Status                  models.DispatchStatus
+		Start, End              *time.Time
+	}{d.FlightID, d.VehicleID, d.DriverID, d.Status, d.StartsAt, d.EndsAt}, &id)
+	if err != nil || replay {
+		return id, err
+	}
 	capacity, err := lockVehicle(ctx, tx, d.VehicleID)
 	if err != nil {
 		return 0, err
@@ -343,11 +364,10 @@ func (r *PostgresDispatchRepository) Create(ctx context.Context, d *models.Dispa
 	if err != nil {
 		return 0, err
 	}
-	var id int64
 	if err := tx.QueryRowContext(ctx, query, args...).Scan(&id); err != nil {
 		return 0, fmt.Errorf("create dispatch: %w", err)
 	}
-	return id, tx.Commit()
+	return id, receipt.commit(ctx, tx, id)
 }
 
 func (r *PostgresDispatchRepository) Get(ctx context.Context, id int64) (*models.Dispatch, error) {
