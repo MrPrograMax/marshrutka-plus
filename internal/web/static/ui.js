@@ -96,6 +96,8 @@
       document.querySelector('[name="pickup_at"]').disabled = !outbound;
     };
     directionSelect.addEventListener('change',updateDirection);
+    // При возврате назад браузер восстанавливает значения полей после загрузки страницы.
+    window.addEventListener('pageshow', () => setTimeout(updateDirection, 0));
     updateDirection();
   }
 
