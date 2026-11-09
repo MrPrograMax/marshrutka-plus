@@ -14,7 +14,7 @@ import (
 type BookingRepository interface {
 	// Create сохраняет заявку и возвращает её ID.
 	Create(ctx context.Context, b *models.Booking) (int64, error)
-	// CreateWithFlight атомарно обновляет расписание и принимает заявку; повтор формы не меняет рейс.
+	// CreateWithFlight атомарно находит или создаёт рейс и принимает заявку; существующее расписание не меняет.
 	CreateWithFlight(ctx context.Context, f *models.Flight, b *models.Booking) (bookingID, flightID int64, err error)
 	// Get возвращает заявку по ID.
 	Get(ctx context.Context, id int64) (*models.Booking, error)
@@ -45,6 +45,8 @@ type VehicleRepository interface {
 	Get(ctx context.Context, id int64) (*models.Vehicle, error)
 	// List возвращает все машины, по гос-номеру.
 	List(ctx context.Context) ([]models.Vehicle, error)
+	// TransitionActive проверяет версию строки перед архивацией или восстановлением.
+	TransitionActive(ctx context.Context, id int64, active bool, version time.Time) error
 	// SetActive включает/выключает машину (вывод из парка без удаления истории).
 	SetActive(ctx context.Context, id int64, active bool) error
 }
@@ -59,6 +61,8 @@ type DriverRepository interface {
 	Get(ctx context.Context, id int64) (*models.Driver, error)
 	// List возвращает всех водителей, по имени.
 	List(ctx context.Context) ([]models.Driver, error)
+	// TransitionActive проверяет версию строки перед архивацией или восстановлением.
+	TransitionActive(ctx context.Context, id int64, active bool, version time.Time) error
 	// SetActive включает/выключает водителя.
 	SetActive(ctx context.Context, id int64, active bool) error
 }
@@ -120,6 +124,8 @@ type DispatchRepository interface {
 type FlightRepository interface {
 	// Upsert создаёт или обновляет рейс и возвращает его ID.
 	Upsert(ctx context.Context, f *models.Flight) (int64, error)
+	// EditSchedule явно меняет расписание с проверкой версии и времени забора.
+	EditSchedule(ctx context.Context, id int64, scheduled, version time.Time) error
 	// Get возвращает рейс по ID.
 	Get(ctx context.Context, id int64) (*models.Flight, error)
 	// ListByDate возвращает рейсы на дату, по времени прилёта.

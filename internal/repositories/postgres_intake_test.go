@@ -127,12 +127,12 @@ func TestBookingIntakeConcurrentReplay(t *testing.T) {
 	}
 }
 
-func TestBookingIntakeNewFormUpdatesSchedulePreservingLiveFields(t *testing.T) {
+func TestBookingIntakeNewFormCannotOverwriteSharedSchedule(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()
 	bookings, flights := NewPostgresBookingRepository(db), NewPostgresFlightRepository(db)
 	f, b := sampleFlight(), intakeBooking()
-	_, fid, err := bookings.CreateWithFlight(ctx, f, b)
+	bid, fid, err := bookings.CreateWithFlight(ctx, f, b)
 	capacityMust(t, err)
 	live := f.ScheduledAt.Add(20 * time.Minute)
 	capacityMust(t, flights.UpdateStatus(ctx, fid, models.FlightLanded, &live, &live))
@@ -140,19 +140,35 @@ func TestBookingIntakeNewFormUpdatesSchedulePreservingLiveFields(t *testing.T) {
 	f.ScheduledAt = f.ScheduledAt.Add(time.Hour)
 	b2 := *b
 	b2.RequestKey = "different-form"
-	_, fid2, err := bookings.CreateWithFlight(ctx, f, &b2)
-	capacityMust(t, err)
-	if fid != fid2 {
-		t.Fatal("new form duplicated flight")
-	}
-	if _, _, err := bookings.CreateWithFlight(ctx, &original, b); !errors.Is(err, ErrRequestReused) {
-		t.Fatalf("old form restored old schedule: %v", err)
+	_, _, err = bookings.CreateWithFlight(ctx, f, &b2)
+	var conflict *FlightScheduleConflict
+	if !errors.As(err, &conflict) || conflict.FlightID != fid || !conflict.ScheduledAt.Equal(original.ScheduledAt) {
+		t.Fatalf("schedule conflict: %v", err)
 	}
 	got, err := flights.Get(ctx, fid)
 	capacityMust(t, err)
-	if !got.ScheduledAt.Equal(f.ScheduledAt) || got.Status != models.FlightLanded || got.EstimatedAt == nil || !got.EstimatedAt.Equal(live) || got.ArrivedAt == nil || !got.ArrivedAt.Equal(live) {
-		t.Fatal("schedule or live fields overwritten")
+	if !got.ScheduledAt.Equal(original.ScheduledAt) || got.Status != models.FlightLanded || !sameTime(got.EstimatedAt, &live) || !sameTime(got.ArrivedAt, &live) {
+		t.Fatal("intake overwrote flight")
 	}
+	capacityMust(t, flights.EditSchedule(ctx, fid, f.ScheduledAt, got.UpdatedAt))
+	edited, err := bookings.Get(ctx, bid)
+	capacityMust(t, err)
+	edited.CustomerName = "[test] corrected"
+	// Internal correction simulates edits after a successful response was lost.
+	_, err = db.ExecContext(ctx, `UPDATE bookings SET customer_name=$2 WHERE id=$1`, bid, edited.CustomerName)
+	capacityMust(t, err)
+	replay, rf, err := bookings.CreateWithFlight(ctx, &original, b)
+	capacityMust(t, err)
+	if replay != bid || rf != fid {
+		t.Fatal("retry lost receipt")
+	}
+	changed, err := bookings.Get(ctx, bid)
+	capacityMust(t, err)
+	if changed.CustomerName != edited.CustomerName {
+		t.Fatal("retry undid later edit")
+	}
+	_, _, err = bookings.CreateWithFlight(ctx, f, &b2)
+	capacityMust(t, err)
 }
 
 func TestVehiclePlateNormalizationAndUniqueness(t *testing.T) {
@@ -179,7 +195,9 @@ func TestVehiclePlateNormalizationAndUniqueness(t *testing.T) {
 	}
 	id, err := repo.Create(ctx, &models.Vehicle{Plate: "М002ММ", Capacity: 8})
 	capacityMust(t, err)
-	if err := repo.Update(ctx, &models.Vehicle{ID: id, Plate: " М001ММ ", Capacity: 8}); !errors.Is(err, ErrDuplicatePlate) {
+	before, e := repo.Get(ctx, id)
+	capacityMust(t, e)
+	if err := repo.Update(ctx, &models.Vehicle{ID: id, UpdatedAt: before.UpdatedAt, Plate: " М001ММ ", Capacity: 8}); !errors.Is(err, ErrDuplicatePlate) {
 		t.Fatalf("update duplicate: %v", err)
 	}
 	// Проверяем старую запись с пробелами, которую могли сохранить до нормализации.

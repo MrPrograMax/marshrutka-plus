@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
+	"github.com/MrPrograMax/marshrutka-plus/internal/repositories"
 )
 
 // sessionCookie — имя куки с идентификатором сессии.
@@ -153,7 +154,7 @@ func (s *Server) guard(roles []models.Role, next http.HandlerFunc) http.HandlerF
 			return
 		}
 		ctx := context.WithValue(r.Context(), userCtxKey, u)
-		next(w, r.WithContext(ctx))
+		next(w, r.WithContext(repositories.WithActor(ctx, u.ID)))
 	}
 }
 

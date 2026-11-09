@@ -36,6 +36,7 @@ var regionOrder = []models.Region{models.RegionKayerkan, models.RegionCenter, mo
 
 // Deps — зависимости панели: репозитории для чтения и сервисы для мутаций.
 type Deps struct {
+	Audit         repositories.AuditRepository
 	Flights       repositories.FlightRepository
 	Bookings      repositories.BookingRepository
 	Vehicles      repositories.VehicleRepository
@@ -94,8 +95,13 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.Handle("GET /static/", http.FileServerFS(staticFS))
 
 	// Диспетчерская — оператор/менеджер/супер.
+	mux.HandleFunc("GET /flights/{id}/history", s.guard(dispatchRoles, s.auditHistory("flights")))
+	mux.HandleFunc("GET /vehicles/{id}/history", s.guard(fleetRoles, s.auditHistory("vehicles")))
+	mux.HandleFunc("GET /drivers/{id}/history", s.guard(fleetRoles, s.auditHistory("drivers")))
 	mux.HandleFunc("GET /", s.guard(dispatchRoles, s.board))
 	mux.HandleFunc("GET /airport", s.guard(dispatchRoles, s.airport))
+	mux.HandleFunc("GET /flights/{id}/schedule", s.guard(dispatchRoles, s.editFlightSchedule))
+	mux.HandleFunc("POST /flights/{id}/schedule", s.guard(dispatchRoles, s.editFlightSchedule))
 	mux.HandleFunc("GET /flights/{id}", s.guard(dispatchRoles, s.flightDetail))
 	mux.HandleFunc("GET /bookings/new", s.guard(dispatchRoles, s.newForm))
 	mux.HandleFunc("POST /bookings", s.guard(dispatchRoles, s.createBooking))
@@ -283,20 +289,21 @@ type flightData struct {
 
 type newData struct {
 	page
-	Direction    models.FlightDirection
-	Pickup       string
-	RequestKey   string
-	DateISO      string
-	Scheduled    string
-	Airline      string
-	Number       string
-	Seats        string
-	Region       string
-	CustomerName string
-	Phone        string
-	Dropoff      string
-	AcceptedBy   string
-	Error        string
+	Direction        models.FlightDirection
+	Pickup           string
+	RequestKey       string
+	DateISO          string
+	Scheduled        string
+	Airline          string
+	Number           string
+	Seats            string
+	Region           string
+	CustomerName     string
+	Phone            string
+	Dropoff          string
+	AcceptedBy       string
+	Error            string
+	ExistingFlightID int64
 }
 
 type fleetData struct {
@@ -452,7 +459,9 @@ func (s *Server) fillDispatchData(r *http.Request, data *flightData, flightID in
 
 	usedVehicles := make(map[int64]bool, len(dispatches))
 	for _, d := range dispatches {
-		usedVehicles[d.VehicleID] = true
+		if d.Status == models.DispatchPlanned || d.Status == models.DispatchDispatched {
+			usedVehicles[d.VehicleID] = true
+		}
 		data.Dispatches = append(data.Dispatches, dispatchView{
 			D: d, Vehicle: vehByID[d.VehicleID], Driver: drvByID[d.DriverID], Assigned: assigned[d.ID],
 		})
@@ -596,7 +605,13 @@ func (s *Server) createBooking(w http.ResponseWriter, r *http.Request) {
 		AcceptedBy:   form.AcceptedBy,
 	})
 	if err != nil {
-		if errors.Is(err, repositories.ErrRequestReused) {
+		var conflict *repositories.FlightScheduleConflict
+		if errors.As(err, &conflict) {
+			form.ExistingFlightID = conflict.FlightID
+			s.renderErr(w, form, "У этого рейса уже указано время "+conflict.ScheduledAt.In(krat).Format("02.01 15:04")+" (UTC+7). Проверьте время в заявке. Расписание рейса меняется отдельно.")
+		} else if errors.Is(err, repositories.ErrFlightCancelled) {
+			s.renderErr(w, form, planningError(err))
+		} else if errors.Is(err, repositories.ErrRequestReused) {
 			s.renderErr(w, form, "Эта форма уже отправлена. Проверьте заявку на доске. Для ещё одной заявки откройте раздел «Принять заявку» заново.")
 		} else if errors.Is(err, repositories.ErrInvalidWindow) {
 			s.renderErr(w, form, "Это время вылета конфликтует с уже назначенным забором или поездкой. Проверьте время рейса.")
@@ -780,7 +795,16 @@ func (s *Server) toggleVehicle(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if err := s.d.Vehicles.SetActive(r.Context(), id, r.FormValue("active") == "true"); err != nil {
+	version, e := time.Parse(time.RFC3339Nano, r.FormValue("version"))
+	if e != nil {
+		s.renderFleet(w, r, "Форма устарела. Проверьте актуальные данные и повторите действие.")
+		return
+	}
+	if err := s.d.Vehicles.TransitionActive(r.Context(), id, r.FormValue("active") == "true", version); err != nil {
+		if errors.Is(err, repositories.ErrFleetConflict) {
+			s.renderFleet(w, r, "Карточка изменена другим сотрудником. Проверьте актуальные данные и повторите действие.")
+			return
+		}
 		if errors.Is(err, repositories.ErrNotFound) {
 			http.NotFound(w, r)
 			return
@@ -797,7 +821,16 @@ func (s *Server) toggleDriver(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if err := s.d.Drivers.SetActive(r.Context(), id, r.FormValue("active") == "true"); err != nil {
+	version, e := time.Parse(time.RFC3339Nano, r.FormValue("version"))
+	if e != nil {
+		s.renderFleet(w, r, "Форма устарела. Проверьте актуальные данные и повторите действие.")
+		return
+	}
+	if err := s.d.Drivers.TransitionActive(r.Context(), id, r.FormValue("active") == "true", version); err != nil {
+		if errors.Is(err, repositories.ErrFleetConflict) {
+			s.renderFleet(w, r, "Карточка изменена другим сотрудником. Проверьте актуальные данные и повторите действие.")
+			return
+		}
 		if errors.Is(err, repositories.ErrNotFound) {
 			http.NotFound(w, r)
 			return
@@ -830,7 +863,7 @@ func (s *Server) changeDispatchStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.d.Dispatch.SetStatus(r.Context(), id, newStatus, version); err != nil {
-		s.renderFlight(w, r, d.FlightID, 0, "", "Не удалось изменить подачу. Проверьте её актуальное состояние.")
+		s.renderFlight(w, r, d.FlightID, 0, "", planningError(err))
 		return
 	} else if newStatus == models.DispatchDispatched && s.d.Notify != nil {
 		// Машина подъехала → планируем каскад «подана» пассажирам этой подачи.

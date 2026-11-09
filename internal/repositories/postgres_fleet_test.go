@@ -202,11 +202,15 @@ func TestFleetEditPreservesArchiveAndDispatches(t *testing.T) {
 		if err := drivers.SetActive(ctx, driverID, active); err != nil {
 			t.Fatal(err)
 		}
+		vehicleBefore, e := vehicles.Get(ctx, vehicleID)
+		capacityMust(t, e)
+		driverBefore, e := drivers.Get(ctx, driverID)
+		capacityMust(t, e)
 		// Active передан противоположный: редактирование реквизитов не должно менять архив.
-		if err := vehicles.Update(ctx, &models.Vehicle{ID: vehicleID, Plate: "TEST-EDIT-2", Name: "Updated van", Capacity: 12, Active: !active}); err != nil {
+		if err := vehicles.Update(ctx, &models.Vehicle{ID: vehicleID, UpdatedAt: vehicleBefore.UpdatedAt, Plate: "TEST-EDIT-2", Name: "Updated van", Capacity: 12, Active: !active}); err != nil {
 			t.Fatal(err)
 		}
-		if err := drivers.Update(ctx, &models.Driver{ID: driverID, Name: "[test] Updated driver", Phone: "+70000000002", Active: !active}); err != nil {
+		if err := drivers.Update(ctx, &models.Driver{ID: driverID, UpdatedAt: driverBefore.UpdatedAt, Name: "[test] Updated driver", Phone: "+70000000002", Active: !active}); err != nil {
 			t.Fatal(err)
 		}
 		vehicle, err := vehicles.Get(ctx, vehicleID)
@@ -229,7 +233,9 @@ func TestFleetEditPreservesArchiveAndDispatches(t *testing.T) {
 	if err := vehicles.SetActive(ctx, otherID, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := vehicles.Update(ctx, &models.Vehicle{ID: vehicleID, Plate: "TEST-DUPLICATE", Capacity: 3}); !errors.Is(err, ErrDuplicatePlate) {
+	vehicleBefore, e := vehicles.Get(ctx, vehicleID)
+	capacityMust(t, e)
+	if err := vehicles.Update(ctx, &models.Vehicle{ID: vehicleID, UpdatedAt: vehicleBefore.UpdatedAt, Plate: "TEST-DUPLICATE", Capacity: 3}); !errors.Is(err, ErrDuplicatePlate) {
 		t.Fatalf("expected duplicate plate, got %v", err)
 	}
 	vehicle, err := vehicles.Get(ctx, vehicleID)

@@ -1,12 +1,13 @@
 {{define "fleet-edit"}}
 {{template "layout-head" .}}
 <div class="booking-form-wrap">
-  <p style="margin-top:0"><a href="{{.BackURL}}">← {{if .Archived}}К архиву{{else}}К парку{{end}}</a></p>
+  <p style="margin-top:0"><a href="{{.BackURL}}">← {{if .Archived}}К архиву{{else}}К парку{{end}}</a> · <a href="/{{.View}}/{{.ID}}/history">История изменений</a></p>
   <div class="screen-head"><h1>{{.Title}}</h1>{{if not .Active}}<span class="badge">В архиве</span>{{end}}</div>
   <div class="card">
     <form method="post" action="/{{.View}}/{{.ID}}/edit" class="fleet-edit-form">
+      <input type="hidden" name="version" value="{{.Version}}">
       <input type="hidden" name="q" value="{{.Query}}"><input type="hidden" name="archive" value="{{if .Archived}}1{{else}}0{{end}}">
-      {{if .Error}}<div class="err" role="alert">{{.Error}}</div>{{end}}
+      {{if .Error}}<div class="err" role="alert">{{.Error}} <a href="/{{.View}}/{{.ID}}/edit?q={{.Query}}&amp;archive={{if .Archived}}1{{else}}0{{end}}">Открыть актуальную карточку</a></div>{{end}}
       {{if eq .View "drivers"}}
       <div class="field"><label for="edit-name">ФИО</label><input id="edit-name" name="name" value="{{.Name}}" required></div>
       <div class="field"><label for="edit-phone">Телефон</label><input id="edit-phone" type="tel" name="phone" value="{{.Phone}}" required></div>

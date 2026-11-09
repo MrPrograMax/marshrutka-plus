@@ -108,6 +108,9 @@ func TestBookingCorrectionAndAssignment(t *testing.T) {
 	if err != nil || len(history) != 1 {
 		t.Fatal("contact edit must not fabricate a status correction")
 	}
+	if err := bookings.UpdateStatus(ctx, bid, models.StatusCompleted); err != nil {
+		t.Fatal(err)
+	}
 	if err := dispatches.UpdateStatus(ctx, did, models.DispatchCompleted, nil); err != nil {
 		t.Fatal(err)
 	}

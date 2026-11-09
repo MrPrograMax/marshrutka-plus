@@ -10,6 +10,9 @@ import (
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
 )
 
+// ErrPendingPassengers запрещает завершение подачи без результата по каждому пассажиру.
+var ErrPendingPassengers = errors.New("trip still has active bookings")
+
 // ErrResourceBusy означает пересечение занятости машины или водителя.
 var ErrResourceBusy = errors.New("vehicle or driver is busy")
 
@@ -30,7 +33,10 @@ var ErrFlightCancelled = errors.New("flight is cancelled")
 // Это общий замок для экземпляров приложения; сетевых вызовов внутри нет.
 func lockPlanning(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(682043901)`)
-	return err
+	if err != nil {
+		return err
+	}
+	return setAuditActor(ctx, tx)
 }
 
 // Версия маршрута меняется и при изменении состава или реквизитов пассажиров.
@@ -60,6 +66,19 @@ func checkResources(ctx context.Context, tx *sql.Tx, vehicle, driver, except int
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM dispatches WHERE id<>$3
   AND status IN ('planned','dispatched') AND (vehicle_id=$1 OR driver_id=$2)
   AND ($4::timestamptz IS NULL OR starts_at IS NULL OR (starts_at<$5 AND ends_at>$4)))`, vehicle, driver, except, start, end).Scan(&busy)
+	if err != nil {
+		return err
+	}
+	if busy {
+		return ErrResourceBusy
+	}
+	return nil
+}
+
+// При фактическом выезде плановый конец другой поездки не освобождает ресурс.
+func checkRunningResources(ctx context.Context, tx *sql.Tx, vehicle, driver, except int64) error {
+	var busy bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM dispatches WHERE id<>$3 AND status='dispatched' AND (vehicle_id=$1 OR driver_id=$2))`, vehicle, driver, except).Scan(&busy)
 	if err != nil {
 		return err
 	}
@@ -151,6 +170,11 @@ func (r *PostgresDispatchRepository) Edit(ctx context.Context, d *models.Dispatc
 	}
 	if err := checkResources(ctx, tx, d.VehicleID, d.DriverID, d.ID, d.StartsAt, d.EndsAt); err != nil {
 		return err
+	}
+	if cur.Status == models.DispatchDispatched {
+		if err := checkRunningResources(ctx, tx, d.VehicleID, d.DriverID, d.ID); err != nil {
+			return err
+		}
 	}
 	if err := checkFlightWindow(ctx, tx, cur.FlightID, d.StartsAt, d.EndsAt); err != nil {
 		return err
@@ -251,7 +275,9 @@ func (r *PostgresDispatchRepository) AutoAllocate(ctx context.Context, flight in
 			_ = rows.Close()
 			return result, err
 		}
-		usedVehicles[d.VehicleID] = true
+		if d.Status == models.DispatchPlanned || d.Status == models.DispatchDispatched {
+			usedVehicles[d.VehicleID] = true
+		}
 		trips = append(trips, &allocationTrip{d: *d, region: d.AutoRegion})
 	}
 	err = rows.Err()

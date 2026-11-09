@@ -47,11 +47,11 @@ vet:
 
 ## fmt: отформатировать код
 fmt:
-	gofmt -w .
+	gofmt -w cmd internal
 
 ## lint: проверка форматирования + go vet (без внешних линтеров)
 lint:
-	@unformatted=$$(gofmt -l .); \
+	@unformatted=$$(gofmt -l cmd internal); \
 	if [ -n "$$unformatted" ]; then \
 		echo "gofmt: требуется форматирование:"; echo "$$unformatted"; exit 1; \
 	fi

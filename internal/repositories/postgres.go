@@ -2,7 +2,9 @@ package repositories
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -17,6 +19,16 @@ var ErrNotFound = errors.New("not found")
 
 // ErrRequestReused означает повторную отправку уже сохранённой формы с другими данными.
 var ErrRequestReused = errors.New("booking form already submitted with different data")
+
+// FlightScheduleConflict сообщает актуальное расписание уже существующего рейса.
+type FlightScheduleConflict struct {
+	FlightID    int64
+	ScheduledAt time.Time
+}
+
+func (e *FlightScheduleConflict) Error() string {
+	return "flight schedule differs from existing flight"
+}
 
 // builder собирает запросы с плейсхолдерами PostgreSQL ($1, $2, …).
 var builder = sq.StatementBuilder.PlaceholderFormat(sq.Dollar)
@@ -98,7 +110,8 @@ func createBookingTx(ctx context.Context, tx *sql.Tx, b *models.Booking) (int64,
 	return id, nil
 }
 
-// CreateWithFlight сохраняет рейс и заявку вместе, проверяя повтор формы до изменения расписания.
+// CreateWithFlight принимает заявку без неявной правки расписания существующего рейса.
+// Квитанция повторной отправки не зависит от последующих изменений заявки.
 func (r *PostgresBookingRepository) CreateWithFlight(ctx context.Context, f *models.Flight, b *models.Booking) (int64, int64, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -111,6 +124,35 @@ func (r *PostgresBookingRepository) CreateWithFlight(ctx context.Context, f *mod
 	direction := f.Direction
 	if direction == "" {
 		direction = models.Arrival
+	}
+	payload, err := json.Marshal(struct {
+		Airline, Number, Date string
+		Direction             models.FlightDirection
+		Scheduled             time.Time
+		Seats                 int
+		Name, Phone, Address  string
+		Region                models.Region
+		Channel               models.Channel
+		AcceptedBy            string
+		Pickup                *time.Time
+	}{f.Airline, f.Number, f.FlightDate.Format("2006-01-02"), direction, f.ScheduledAt.UTC(), b.Seats, b.CustomerName, b.Phone, b.DropoffAddr, b.Region, b.Channel, b.AcceptedBy, b.PickupAt})
+	if err != nil {
+		return 0, 0, err
+	}
+	fingerprint := fmt.Sprintf("%x", sha256.Sum256(payload))
+	if b.RequestKey != "" {
+		var saved string
+		var bookingID, flightID int64
+		err := tx.QueryRowContext(ctx, `SELECT r.request_hash,b.id,b.flight_id FROM booking_requests r JOIN bookings b ON b.id=r.booking_id WHERE r.request_key=$1`, b.RequestKey).Scan(&saved, &bookingID, &flightID)
+		if err == nil {
+			if saved != fingerprint {
+				return 0, 0, ErrRequestReused
+			}
+			return bookingID, flightID, tx.Commit()
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, 0, err
+		}
 	}
 	if b.RequestKey != "" {
 		var bookingID, flightID int64
@@ -134,8 +176,19 @@ func (r *PostgresBookingRepository) CreateWithFlight(ctx context.Context, f *mod
 			return 0, 0, fmt.Errorf("check booking request: %w", err)
 		}
 	}
-	flightID, err := upsertFlightTx(ctx, tx, f)
+	var flightID int64
+	var scheduled time.Time
+	err = tx.QueryRowContext(ctx, `SELECT id,scheduled_at FROM flights WHERE airline=$1 AND number=$2 AND flight_date=$3::date AND direction=$4`, f.Airline, f.Number, f.FlightDate.Format("2006-01-02"), direction).Scan(&flightID, &scheduled)
+	if err == nil && !scheduled.Equal(f.ScheduledAt) {
+		return 0, 0, &FlightScheduleConflict{FlightID: flightID, ScheduledAt: scheduled}
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		flightID, err = upsertFlightTx(ctx, tx, f)
+	}
 	if err != nil {
+		return 0, 0, err
+	}
+	if err := checkFlightWindow(ctx, tx, flightID, nil, nil); err != nil {
 		return 0, 0, err
 	}
 	booking := *b
@@ -143,6 +196,11 @@ func (r *PostgresBookingRepository) CreateWithFlight(ctx context.Context, f *mod
 	bookingID, err := createBookingTx(ctx, tx, &booking)
 	if err != nil {
 		return 0, 0, err
+	}
+	if b.RequestKey != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO booking_requests(request_key,request_hash,booking_id) VALUES($1,$2,$3)`, b.RequestKey, fingerprint, bookingID); err != nil {
+			return 0, 0, err
+		}
 	}
 	return bookingID, flightID, tx.Commit()
 }
@@ -307,24 +365,59 @@ func upsertFlightTx(ctx context.Context, tx *sql.Tx, f *models.Flight) (int64, e
 
 // UpdateStatus обновляет статус и факт-времена рейса по ID.
 func (r *PostgresFlightRepository) UpdateStatus(ctx context.Context, id int64, status models.FlightStatus, estimatedAt, arrivedAt *time.Time) error {
-	query, args, err := builder.Update("flights").
-		Set("status", status).
-		Set("estimated_at", estimatedAt).
-		Set("arrived_at", arrivedAt).
-		Set("updated_at", sq.Expr("now()")).
-		Where(sq.Eq{"id": id}).
-		ToSql()
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	res, err := r.db.ExecContext(ctx, query, args...)
-	if err != nil {
-		return fmt.Errorf("update flight status: %w", err)
+	defer func() { _ = tx.Rollback() }()
+	if err := lockPlanning(ctx, tx); err != nil {
+		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM flights WHERE id=$1)`, id).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
 		return ErrNotFound
 	}
-	return nil
+	_, err = tx.ExecContext(ctx, `UPDATE flights SET status=$2,estimated_at=$3,arrived_at=$4,updated_at=greatest(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=$1 AND (status IS DISTINCT FROM $2 OR estimated_at IS DISTINCT FROM $3 OR arrived_at IS DISTINCT FROM $4)`, id, status, estimatedAt, arrivedAt)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// EditSchedule меняет время явно, проверяя версию рейса и уже назначенный забор.
+func (r *PostgresFlightRepository) EditSchedule(ctx context.Context, id int64, scheduled, version time.Time) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockPlanning(ctx, tx); err != nil {
+		return err
+	}
+	if err := checkFleetVersion(ctx, tx, "flights", id, version); err != nil {
+		if errors.Is(err, ErrFleetConflict) {
+			return ErrBookingConflict
+		}
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE flights SET scheduled_at=$2,updated_at=greatest(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=$1`, id, scheduled)
+	if err != nil {
+		return err
+	}
+	var invalid bool
+	err = tx.QueryRowContext(ctx, `SELECT direction='departure' AND (
+        EXISTS(SELECT 1 FROM bookings WHERE flight_id=$1 AND status IN ('new','confirmed') AND pickup_at >=$2) OR
+        EXISTS(SELECT 1 FROM dispatches WHERE flight_id=$1 AND status IN ('planned','dispatched') AND ends_at >=$2)) FROM flights WHERE id=$1`, id, scheduled).Scan(&invalid)
+	if err != nil {
+		return err
+	}
+	if invalid {
+		return ErrInvalidWindow
+	}
+	return tx.Commit()
 }
 
 func (r *PostgresFlightRepository) Get(ctx context.Context, id int64) (*models.Flight, error) {

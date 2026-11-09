@@ -74,6 +74,7 @@ func run(cfg config.Config) error {
 			slog.Warn("демонстрация уведомлений: звонки и сообщения не отправляются")
 		}
 		panel, err := web.New(web.Deps{
+			Audit:         repositories.NewPostgresAuditRepository(db),
 			Flights:       flights,
 			Bookings:      bookings,
 			Vehicles:      vehicles,

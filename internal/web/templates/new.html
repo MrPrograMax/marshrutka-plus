@@ -5,7 +5,7 @@
 <div class="card">
   <form method="post" action="/bookings" style="padding:16px">
     <input type="hidden" name="request_key" value="{{.RequestKey}}">
-    {{if .Error}}<div class="err" role="alert">{{.Error}}</div>{{end}}
+    {{if .Error}}<div class="err" role="alert">{{.Error}}{{if .ExistingFlightID}} <a href="/flights/{{.ExistingFlightID}}/schedule" target="_blank" rel="noopener">Открыть расписание рейса</a>{{end}}</div>{{end}}
     <div class="field"><label for="new-direction">Направление</label><select id="new-direction" name="direction" data-transfer-direction><option value="arrival"{{if not .Direction.ToAirport}} selected{{end}}>Из аэропорта → по адресам</option><option value="departure"{{if .Direction.ToAirport}} selected{{end}}>С адресов → в аэропорт</option></select></div>
     <div class="row2">
       <div class="field airline-field">

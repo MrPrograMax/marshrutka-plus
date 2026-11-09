@@ -32,7 +32,7 @@
               <a class="btn sm ghost icon-btn" href="/drivers/{{.ID}}/edit?archive={{if $.Archived}}1{{else}}0{{end}}&amp;q={{$.Query}}" aria-label="Редактировать водителя" title="Редактировать водителя">{{template "fleet-icon" "edit"}}</a>
               <form method="post" action="/drivers/{{.ID}}/active">
               <input type="hidden" name="view" value="drivers"><input type="hidden" name="q" value="{{$.Query}}"><input type="hidden" name="archive" value="{{if $.Archived}}1{{else}}0{{end}}">
-              <input type="hidden" name="active" value="{{if .Active}}false{{else}}true{{end}}">
+              <input type="hidden" name="version" value="{{.UpdatedAt.Format "2006-01-02T15:04:05.999999999Z07:00"}}"><input type="hidden" name="active" value="{{if .Active}}false{{else}}true{{end}}">
               <button class="btn sm ghost icon-btn" type="submit" aria-label="{{if .Active}}В архив{{else}}Вернуть в парк{{end}}" title="{{if .Active}}В архив{{else}}Вернуть в парк{{end}}">{{if .Active}}{{template "fleet-icon" "archive"}}{{else}}{{template "fleet-icon" "restore"}}{{end}}</button>
             </form></div></td>
           </tr>{{else}}<tr><td colspan="4" class="empty">{{if .Query}}Водители не найдены. Измените запрос.{{else}}{{if .Archived}}Архив водителей пуст.{{else}}Водителей пока нет. Добавьте первого ниже.{{end}}{{end}}</td></tr>{{end}}
@@ -49,7 +49,7 @@
               <a class="btn sm ghost icon-btn" href="/vehicles/{{.ID}}/edit?archive={{if $.Archived}}1{{else}}0{{end}}&amp;q={{$.Query}}" aria-label="Редактировать машину" title="Редактировать машину">{{template "fleet-icon" "edit"}}</a>
               <form method="post" action="/vehicles/{{.ID}}/active">
               <input type="hidden" name="view" value="vehicles"><input type="hidden" name="q" value="{{$.Query}}"><input type="hidden" name="archive" value="{{if $.Archived}}1{{else}}0{{end}}">
-              <input type="hidden" name="active" value="{{if .Active}}false{{else}}true{{end}}">
+              <input type="hidden" name="version" value="{{.UpdatedAt.Format "2006-01-02T15:04:05.999999999Z07:00"}}"><input type="hidden" name="active" value="{{if .Active}}false{{else}}true{{end}}">
               <button class="btn sm ghost icon-btn" type="submit" aria-label="{{if .Active}}В архив{{else}}Вернуть в парк{{end}}" title="{{if .Active}}В архив{{else}}Вернуть в парк{{end}}">{{if .Active}}{{template "fleet-icon" "archive"}}{{else}}{{template "fleet-icon" "restore"}}{{end}}</button>
             </form></div></td>
           </tr>{{else}}<tr><td colspan="5" class="empty">{{if .Query}}Машины не найдены. Измените запрос.{{else}}{{if .Archived}}Архив машин пуст.{{else}}Машин пока нет. Добавьте первую ниже.{{end}}{{end}}</td></tr>{{end}}

@@ -16,6 +16,7 @@ func (b fakeBoard) Arrivals(context.Context) ([]Arrival, error) { return b.arriv
 
 // fakeFlights — подмена FlightRepository: рейсы дня и запись вызовов UpdateStatus.
 type fakeFlights struct {
+	repositories.FlightRepository
 	day     []models.Flight
 	updates map[int64]flightUpdate
 }

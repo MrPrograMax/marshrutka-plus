@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
 	"github.com/MrPrograMax/marshrutka-plus/internal/repositories"
@@ -12,12 +13,12 @@ import (
 
 type fleetEditData struct {
 	page
-	DefaultDriverID                     *int64
-	Drivers                             []models.Driver
-	ID                                  int64
-	View, Query, BackURL                string
-	Archived, Active                    bool
-	Plate, Name, Phone, Capacity, Error string
+	DefaultDriverID                              *int64
+	Drivers                                      []models.Driver
+	ID                                           int64
+	View, Query, BackURL                         string
+	Archived, Active                             bool
+	Plate, Name, Phone, Capacity, Error, Version string
 }
 
 func (s *Server) editVehicle(w http.ResponseWriter, r *http.Request) { s.editFleet(w, r, false) }
@@ -46,12 +47,14 @@ func (s *Server) editFleet(w http.ResponseWriter, r *http.Request, driver bool) 
 			return
 		}
 		form.Name, form.Phone, form.Active = d.Name, d.Phone, d.Active
+		form.Version = d.UpdatedAt.Format(time.RFC3339Nano)
 	} else {
 		v, getErr := s.d.Vehicles.Get(r.Context(), id)
 		if getErr != nil {
 			s.fleetEditError(w, r, getErr)
 			return
 		}
+		form.Version = v.UpdatedAt.Format(time.RFC3339Nano)
 		form.DefaultDriverID = v.DefaultDriverID
 		if s.d.Drivers != nil {
 			form.Drivers, err = s.d.Drivers.List(r.Context())
@@ -66,6 +69,11 @@ func (s *Server) editFleet(w http.ResponseWriter, r *http.Request, driver bool) 
 		s.render(w, "fleet-edit", form)
 		return
 	}
+	form.Version = r.FormValue("version")
+	version, versionErr := time.Parse(time.RFC3339Nano, form.Version)
+	if versionErr != nil {
+		form.Error = "Форма устарела. Откройте карточку заново."
+	}
 	form.Name = strings.TrimSpace(r.FormValue("name"))
 	if driver {
 		form.Phone = strings.TrimSpace(r.FormValue("phone"))
@@ -73,7 +81,7 @@ func (s *Server) editFleet(w http.ResponseWriter, r *http.Request, driver bool) 
 			form.Error = "Укажите ФИО и телефон водителя."
 		}
 		if form.Error == "" {
-			err = s.d.Drivers.Update(r.Context(), &models.Driver{ID: id, Name: form.Name, Phone: form.Phone})
+			err = s.d.Drivers.Update(r.Context(), &models.Driver{ID: id, UpdatedAt: version, Name: form.Name, Phone: form.Phone})
 		}
 	} else {
 		form.Plate, form.Capacity = strings.TrimSpace(r.FormValue("plate")), r.FormValue("capacity")
@@ -91,14 +99,16 @@ func (s *Server) editFleet(w http.ResponseWriter, r *http.Request, driver bool) 
 			form.Error = "Укажите госномер и положительное целое число мест."
 		}
 		if form.Error == "" {
-			err = s.d.Vehicles.Update(r.Context(), &models.Vehicle{ID: id, Plate: form.Plate, Name: form.Name, Capacity: capacity, DefaultDriverID: form.DefaultDriverID})
+			err = s.d.Vehicles.Update(r.Context(), &models.Vehicle{ID: id, UpdatedAt: version, Plate: form.Plate, Name: form.Name, Capacity: capacity, DefaultDriverID: form.DefaultDriverID})
 		}
 	}
 	if errors.Is(err, repositories.ErrNotFound) {
 		http.NotFound(w, r)
 		return
 	}
-	if errors.Is(err, repositories.ErrDuplicatePlate) {
+	if errors.Is(err, repositories.ErrFleetConflict) {
+		form.Error = "Карточка уже изменена другим сотрудником. Ваш ввод сохранён в форме. Откройте актуальную карточку и сравните изменения перед повторным сохранением."
+	} else if errors.Is(err, repositories.ErrDuplicatePlate) {
 		form.Error = "Машина с таким госномером уже есть в парке или архиве. Укажите другой госномер."
 	} else if errors.Is(err, repositories.ErrCapacityExceeded) {
 		form.Error = "Нельзя уменьшить вместимость: в одной из открытых подач уже назначено больше пассажиров. Сначала перераспределите заявки."

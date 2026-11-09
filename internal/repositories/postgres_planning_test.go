@@ -465,6 +465,11 @@ func TestRouteReorderingVersions(t *testing.T) {
 	if err := h.dispatches.MoveStop(h.ctx, id, b.ID, 1, d.UpdatedAt); !errors.Is(err, ErrBookingConflict) {
 		t.Fatalf("passengers changed: %v", err)
 	}
+	all, err := h.bookings.ListByFlight(h.ctx, h.flight)
+	capacityMust(t, err)
+	for _, b := range all {
+		capacityMust(t, h.bookings.UpdateStatus(h.ctx, b.ID, models.StatusCompleted))
+	}
 	capacityMust(t, h.dispatches.UpdateStatus(h.ctx, id, models.DispatchCompleted, nil))
 	d, err = h.dispatches.Get(h.ctx, id)
 	capacityMust(t, err)

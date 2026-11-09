@@ -113,7 +113,7 @@ func TestFleetEditFormsAndSave(t *testing.T) {
 			if w.Code != 200 || !strings.Contains(w.Body.String(), "Сохранить изменения") || !strings.Contains(w.Body.String(), "В архиве") {
 				t.Fatalf("edit form failed: %d", w.Code)
 			}
-			values := url.Values{"name": {" [test] Updated "}, "phone": {" +70000000002 "}, "plate": {" NEW-PLATE "}, "capacity": {"12"}, "q": {"test"}, "archive": {"1"}}
+			values := url.Values{"version": {"0001-01-01T00:00:00Z"}, "name": {" [test] Updated "}, "phone": {" +70000000002 "}, "plate": {" NEW-PLATE "}, "capacity": {"12"}, "q": {"test"}, "archive": {"1"}}
 			w = editRequest(t, role, "POST", path, values, v, d)
 			if w.Code != 303 || w.Header().Get("Location") != fleetURL(view, "test", true) {
 				t.Fatalf("edit failed or lost archive: %d", w.Code)
@@ -139,7 +139,7 @@ func TestFleetEditValidationAndErrors(t *testing.T) {
 		t.Fatal("blank driver name persisted")
 	}
 	v.saveErr = repositories.ErrDuplicatePlate
-	w = editRequest(t, models.RoleSuper, "POST", "/vehicles/1/edit", url.Values{"plate": {"DUPLICATE"}, "capacity": {"8"}}, v, d)
+	w = editRequest(t, models.RoleSuper, "POST", "/vehicles/1/edit", url.Values{"version": {"0001-01-01T00:00:00Z"}, "plate": {"DUPLICATE"}, "capacity": {"8"}}, v, d)
 	if !strings.Contains(w.Body.String(), "уже есть в парке или архиве") || !strings.Contains(w.Body.String(), `value="DUPLICATE"`) {
 		t.Fatal("duplicate error or submitted form missing")
 	}

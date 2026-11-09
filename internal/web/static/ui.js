@@ -59,6 +59,7 @@
   function flightFormBusy() {
     const workspace = document.getElementById('flight-workspace');
     if (!workspace || document.hidden) return true;
+    if (workspace.querySelector('.manual-planning[open]')) return true;
     if (workspace.contains(document.activeElement) && document.activeElement.closest('form')) return true;
     return Array.from(workspace.querySelectorAll('input, select, textarea')).some(field => {
       if (field instanceof HTMLSelectElement) {
@@ -72,6 +73,7 @@
   window.flightCanRefresh = () => !flightFormBusy() && !document.querySelector('#flight-workspace.htmx-request, #flight-workspace .htmx-request');
   document.addEventListener('input', event => { if (event.target.closest('#flight-workspace')) flightRevision++; });
   document.addEventListener('change', event => { if (event.target.closest('#flight-workspace')) flightRevision++; });
+  document.addEventListener('toggle', event => { if (event.target.closest('#flight-workspace')) flightRevision++; }, true);
   document.addEventListener('htmx:beforeRequest', event => {
     if (event.detail.elt.id === 'flight-workspace') refreshRevisions.set(event.detail.xhr, flightRevision);
     else if (event.detail.elt.closest('#flight-workspace')) flightRevision++;

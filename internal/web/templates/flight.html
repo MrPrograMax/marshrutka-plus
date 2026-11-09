@@ -5,21 +5,21 @@
   <span class="sub">{{flDate .F.FlightDate}} · {{directionRu .F.Direction}}</span>
   <span class="badge {{flCls .F.Status}}">{{flRu .F.Status}}</span>
 </div>
-<p style="margin-top:0"><a href="/?date={{.F.FlightDate.Format "2006-01-02"}}&direction={{.F.Direction}}">← к доске</a></p>
+<p style="margin-top:0"><a href="/?date={{.F.FlightDate.Format "2006-01-02"}}&direction={{.F.Direction}}">← к доске</a> · <a href="/flights/{{.F.ID}}/history">История изменений</a></p>
 
 <section id="flight-workspace" hx-get="/flights/{{.F.ID}}" hx-trigger="every 15s [flightCanRefresh()]" hx-target="this" hx-select="#flight-workspace" hx-swap="outerHTML">
 {{if and .Message (not .FocusID)}}<p class="booking-feedback" role="status">{{.Message}}</p>{{end}}
 {{if and .Error (not .FocusID)}}<p class="err" role="alert">{{.Error}}</p>{{end}}
 <div class="card">
   <div class="times">
-    <div><div class="t-l">{{if .F.Direction.ToAirport}}План вылета{{else}}План прилёта{{end}}</div><div class="t-v num">{{hm .F.ScheduledAt}}</div></div>
+    <div><div class="t-l">{{if .F.Direction.ToAirport}}План вылета{{else}}План прилёта{{end}}</div><div class="t-v num">{{hm .F.ScheduledAt}}</div><a href="/flights/{{.F.ID}}/schedule" class="note">Изменить расписание</a></div>
     {{if not .F.Direction.ToAirport}}<div><div class="t-l">ETA (табло)</div><div class="t-v num">{{hmp .F.EstimatedAt}}</div></div>
     <div><div class="t-l">Факт посадки</div><div class="t-v num">{{hmp .F.ArrivedAt}}</div></div>{{else}}<div class="note">Время забора и запас до вылета назначает оператор.</div>{{end}}
   </div>
 </div>
 
 <div class="card" style="margin-top:16px">
-  <div class="card-h"><h2>Машины на рейсе</h2>{{template "help" (help "dispatches" "Подачи машин" "Назначьте машину и водителя. Когда машина готова к посадке пассажиров, нажмите «Машина прибыла», после поездки — «Завершить подачу». Если подача отменена, проверьте назначения пассажиров. Места занимают новые, подтверждённые и выполненные заявки; неявки и отказы освобождают места. Переполнение запрещено.")}}<span class="dim num">{{len .Dispatches}}</span></div>
+  <div class="card-h"><h2>Машины на рейсе</h2>{{template "help" (help "dispatches" "Подачи машин" "Назначьте машину и водителя. Когда машина готова к посадке пассажиров, нажмите «Машина прибыла», после поездки — «Завершить подачу». После отмены подачи активные заявки возвращаются в очередь без машины; прошлое назначение сохраняется в истории. Места занимают новые, подтверждённые и выполненные заявки; неявки и отказы освобождают места. Переполнение запрещено.")}}<span class="dim num">{{len .Dispatches}}</span></div>
   {{if .Dispatches}}
   <div class="twrap">
     <table>

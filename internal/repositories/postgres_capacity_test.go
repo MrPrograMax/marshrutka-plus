@@ -288,7 +288,21 @@ func TestConcurrentDispatchCloseAndAssignment(t *testing.T) {
 		}
 		return h.bookings.Assign(h.ctx, b.ID, &did, b.UpdatedAt)
 	})
-	capacityMust(t, out[0])
+	if out[0] != nil && !errors.Is(out[0], ErrPendingPassengers) {
+		t.Fatal(out[0])
+	}
+	if out[0] != nil && out[1] != nil {
+		t.Fatal("neither command succeeded")
+	}
+	d, err := h.dispatches.Get(h.ctx, did)
+	capacityMust(t, err)
+	if d.Status == models.DispatchCompleted && h.get(b.ID).DispatchID != nil {
+		t.Fatal("closure stranded active booking")
+	}
+	if out[0] != nil {
+		capacityMust(t, h.bookings.UpdateStatus(h.ctx, b.ID, models.StatusCompleted))
+		capacityMust(t, h.dispatches.UpdateStatus(h.ctx, did, models.DispatchCompleted, nil))
+	}
 	if out[1] != nil && !errors.Is(out[1], ErrBookingConflict) {
 		t.Fatal(out[1])
 	}
