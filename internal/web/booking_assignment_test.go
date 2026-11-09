@@ -71,7 +71,7 @@ func TestAssignmentResponsePreservesActionsAndRefreshesCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := server.sessions.create(1)
+	token, err := server.sessions.create(1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestAssignmentRejectsCapacityAndStaleFormsForAllOperators(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			token, err := server.sessions.create(1)
+			token, err := server.sessions.create(1, 0)
 			if err != nil {
 				t.Fatal(err)
 			}

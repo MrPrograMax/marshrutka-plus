@@ -77,7 +77,7 @@ func newPilotHTTP(t *testing.T) *pilotHTTP {
 	}
 	mux := http.NewServeMux()
 	s.Register(mux)
-	h := &pilotHTTP{t: t, db: db, d: d, ctx: ctx, server: httptest.NewServer(mux)}
+	h := &pilotHTTP{t: t, db: db, d: d, ctx: ctx, server: httptest.NewServer(Protect(mux))}
 	t.Cleanup(h.server.Close)
 	hash, err := bcrypt.GenerateFromPassword([]byte("test-password"), bcrypt.MinCost)
 	h.must(err)
@@ -410,5 +410,99 @@ func TestPilotHTTPFleetCommandReplay(t *testing.T) {
 	h.status(h.post(10, "/drivers", url.Values{"name": {"no key"}, "phone": {"123"}}), 409)
 	if h.count(`SELECT count(*) FROM drivers`) != 1 {
 		t.Fatal("missing token created a driver")
+	}
+}
+
+func TestPilotHTTPPasswordResetRevokesSessions(t *testing.T) {
+	h := newPilotHTTP(t)
+	u, err := h.d.Users.GetByID(h.ctx, h.actors[0])
+	h.must(err)
+	h.status(h.post(10, fmt.Sprintf("/users/%d/password", u.ID), url.Values{"password": {"new-test-password"}, "version": {u.UpdatedAt.Format(time.RFC3339Nano)}}), 303)
+	r := h.get(0, "/")
+	h.status(r, 303)
+	if !strings.HasPrefix(r.location, "/login") {
+		t.Fatal("old session survived password reset")
+	}
+	if h.count(`SELECT count(*) FROM audit_events WHERE entity_type='users' AND entity_id=$1 AND operation='PASSWORD_RESET' AND actor_id=$2`, u.ID, h.actors[10]) != 1 {
+		t.Fatal("password reset missing from audit")
+	}
+	if h.count(`SELECT count(*) FROM audit_events WHERE entity_type='users' AND (before_data ? 'password_hash' OR after_data ? 'password_hash')`) != 0 {
+		t.Fatal("password hash leaked into audit")
+	}
+	history := h.get(10, fmt.Sprintf("/users/%d/history", u.ID))
+	h.status(history, 200)
+	if !strings.Contains(history.body, "сменён пароль; прежние сессии отозваны") {
+		t.Fatal("missing reset in user history")
+	}
+	// Login with the new password, then disable and re-enable: the old cookie cannot revive.
+	h.status(h.post(0, "/login", url.Values{"login": {u.Login}, "password": {"new-test-password"}}), 303)
+	for _, active := range []string{"false", "true"} {
+		u, err = h.d.Users.GetByID(h.ctx, u.ID)
+		h.must(err)
+		h.status(h.post(10, fmt.Sprintf("/users/%d/active", u.ID), url.Values{"active": {active}, "version": {u.UpdatedAt.Format(time.RFC3339Nano)}}), 303)
+	}
+	h.status(h.get(0, "/"), 303)
+}
+
+func TestPilotHTTPConcurrentPasswordEdits(t *testing.T) {
+	h := newPilotHTTP(t)
+	u, err := h.d.Users.GetByID(h.ctx, h.actors[0])
+	h.must(err)
+	path := fmt.Sprintf("/users/%d/password", u.ID)
+	results := pilotParallel(10, func(i int) pilotResponse {
+		return h.post(10, path, url.Values{"password": {fmt.Sprintf("[test] password %d", i)}, "version": {u.UpdatedAt.Format(time.RFC3339Nano)}})
+	})
+	success := 0
+	for _, r := range results {
+		h.must(r.err)
+		if r.code == 303 {
+			success++
+		} else {
+			h.status(r, 200)
+			if !strings.Contains(r.body, userMutationError(repositories.ErrUserConflict)) {
+				t.Fatal("lost password conflict")
+			}
+		}
+	}
+	if success != 1 {
+		t.Fatalf("password changes=%d", success)
+	}
+	if h.count(`SELECT count(*) FROM audit_events WHERE entity_type='users' AND operation='PASSWORD_RESET'`) != 1 {
+		t.Fatal("duplicate password change")
+	}
+	// A delayed old access form cannot reactivate or disable the modified account.
+	h.status(h.post(10, fmt.Sprintf("/users/%d/active", u.ID), url.Values{"active": {"false"}, "version": {u.UpdatedAt.Format(time.RFC3339Nano)}}), 200)
+	u, err = h.d.Users.GetByID(h.ctx, u.ID)
+	h.must(err)
+	if !u.Active {
+		t.Fatal("stale access form changed account")
+	}
+}
+
+func TestPilotHTTPCrossOriginProtection(t *testing.T) {
+	h := newPilotHTTP(t)
+	for _, path := range []string{"/login", "/bookings", "/drivers"} {
+		r, err := http.NewRequest(http.MethodPost, h.server.URL+path, strings.NewReader("name=test"))
+		h.must(err)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", "https://another-site.invalid")
+		res, err := h.clients[10].Do(r)
+		h.must(err)
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusForbidden {
+			t.Fatalf("cross-site %s: %d", path, res.StatusCode)
+		}
+	}
+	if h.count(`SELECT count(*) FROM bookings`) != 0 || h.count(`SELECT count(*) FROM drivers`) != 0 {
+		t.Fatal("cross-site mutation committed")
+	}
+	r, err := http.NewRequest(http.MethodPost, h.server.URL+"/bookings", strings.NewReader("padding="+strings.Repeat("x", 1<<20)))
+	h.must(err)
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	res, err := h.clients[0].Do(r)
+	h.must(err)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusBadRequest && res.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize form=%d", res.StatusCode)
 	}
 }

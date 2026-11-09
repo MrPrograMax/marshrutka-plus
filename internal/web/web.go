@@ -130,6 +130,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /drivers/{id}/active", s.guard(fleetRoles, s.toggleDriver))
 
 	// Управление учётками — менеджер/супер (тонкая иерархия — в самих обработчиках).
+	mux.HandleFunc("GET /users/{id}/history", s.guard(userManageRoles, s.userHistory))
 	mux.HandleFunc("GET /users", s.guard(userManageRoles, s.users))
 	mux.HandleFunc("POST /users", s.guard(userManageRoles, s.createUser))
 	mux.HandleFunc("POST /users/{id}/active", s.guard(userManageRoles, s.toggleUser))

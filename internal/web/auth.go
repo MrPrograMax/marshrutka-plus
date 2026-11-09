@@ -29,8 +29,9 @@ func userFrom(ctx context.Context) *models.User {
 
 // sessEntry — запись сессии: чей это вход и когда истекает.
 type sessEntry struct {
-	userID  int64
-	expires time.Time
+	userID          int64
+	securityVersion int64
+	expires         time.Time
 }
 
 // sessionStore — серверное хранилище сессий в памяти. Один VPS, единицы
@@ -47,30 +48,35 @@ func newSessionStore(ttl time.Duration) *sessionStore {
 }
 
 // create заводит сессию для пользователя и возвращает её идентификатор.
-func (s *sessionStore) create(userID int64) (string, error) {
+func (s *sessionStore) create(userID, securityVersion int64) (string, error) {
 	id, err := newSessionID()
 	if err != nil {
 		return "", err
 	}
 	s.mu.Lock()
-	s.m[id] = sessEntry{userID: userID, expires: time.Now().Add(s.ttl)}
+	for key, entry := range s.m {
+		if time.Now().After(entry.expires) {
+			delete(s.m, key)
+		}
+	}
+	s.m[id] = sessEntry{userID: userID, securityVersion: securityVersion, expires: time.Now().Add(s.ttl)}
 	s.mu.Unlock()
 	return id, nil
 }
 
-// userID возвращает id пользователя по сессии; истёкшую удаляет.
-func (s *sessionStore) userID(id string) (int64, bool) {
+// get возвращает сессию; истёкшую удаляет.
+func (s *sessionStore) get(id string) (sessEntry, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.m[id]
 	if !ok {
-		return 0, false
+		return sessEntry{}, false
 	}
 	if time.Now().After(e.expires) {
 		delete(s.m, id)
-		return 0, false
+		return sessEntry{}, false
 	}
-	return e.userID, true
+	return e, true
 }
 
 // destroy удаляет сессию (выход).
@@ -96,12 +102,13 @@ func (s *Server) currentUser(r *http.Request) *models.User {
 	if err != nil {
 		return nil
 	}
-	userID, ok := s.sessions.userID(c.Value)
+	session, ok := s.sessions.get(c.Value)
 	if !ok {
 		return nil
 	}
-	u, err := s.d.Users.GetByID(r.Context(), userID)
-	if err != nil || !u.Active {
+	u, err := s.d.Users.GetByID(r.Context(), session.userID)
+	if err != nil || !u.Active || u.SecurityVersion != session.securityVersion {
+		s.sessions.destroy(c.Value)
 		return nil
 	}
 	return u
@@ -223,7 +230,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.render(w, "login", loginData{Next: next, Login: login, Error: "Неверный логин или пароль."})
 		return
 	}
-	id, err := s.sessions.create(u.ID)
+	id, err := s.sessions.create(u.ID, u.SecurityVersion)
 	if err != nil {
 		s.fail(w, "создание сессии", err)
 		return

@@ -68,3 +68,61 @@ func TestUserRepository(t *testing.T) {
 		t.Fatalf("ожидался ErrNotFound, получено: %v", err)
 	}
 }
+
+func TestConcurrentSuperDeactivation(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	users := NewPostgresUserRepository(db)
+	a, err := users.Create(ctx, &models.User{Login: "super-a", Role: models.RoleSuper, PasswordHash: "unused"})
+	capacityMust(t, err)
+	b, err := users.Create(ctx, &models.User{Login: "super-b", Role: models.RoleSuper, PasswordHash: "unused"})
+	capacityMust(t, err)
+	ids := []int64{a, b}
+	results := concurrentCalls(2, func(i int) error {
+		return users.SetActive(WithActor(ctx, ids[i]), ids[1-i], false)
+	})
+	success := 0
+	for _, err := range results {
+		if err == nil {
+			success++
+		}
+	}
+	if success != 1 {
+		t.Fatalf("both admins disabled one another: %v", results)
+	}
+	var active int
+	capacityMust(t, db.QueryRow(`SELECT count(*) FROM users WHERE role='super' AND active`).Scan(&active))
+	if active != 1 {
+		t.Fatalf("active admins=%d", active)
+	}
+}
+
+func TestUserSecurityVersionAndPermissions(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	users := NewPostgresUserRepository(db)
+	owner, err := users.Create(ctx, &models.User{Login: "owner", Role: models.RoleSuper, PasswordHash: "unused"})
+	capacityMust(t, err)
+	manager, err := users.Create(ctx, &models.User{Login: "manager", Role: models.RoleManager, PasswordHash: "unused"})
+	capacityMust(t, err)
+	if err := users.SetActive(ctx, owner, false); !errors.Is(err, ErrLastSuper) {
+		t.Fatalf("last super: %v", err)
+	}
+	if _, err := users.Create(WithActor(ctx, manager), &models.User{Login: "escalation", Role: models.RoleSuper, PasswordHash: "unused"}); !errors.Is(err, ErrUserAccess) {
+		t.Fatalf("manager elevated privileges: %v", err)
+	}
+	u, err := users.GetByID(ctx, owner)
+	capacityMust(t, err)
+	if err := users.UpdatePasswordHash(WithActor(ctx, manager), owner, "new hash"); !errors.Is(err, ErrUserAccess) {
+		t.Fatalf("manager changed owner's password: %v", err)
+	}
+	capacityMust(t, users.UpdatePasswordHash(WithUserVersion(WithActor(ctx, owner), u.UpdatedAt), owner, "new hash"))
+	after, err := users.GetByID(ctx, owner)
+	capacityMust(t, err)
+	if after.SecurityVersion != u.SecurityVersion+1 || !after.UpdatedAt.After(u.UpdatedAt) {
+		t.Fatal("password did not advance session/form versions")
+	}
+	if err := users.UpdatePasswordHash(WithUserVersion(WithActor(ctx, owner), u.UpdatedAt), owner, "stale hash"); !errors.Is(err, ErrUserConflict) {
+		t.Fatalf("stale reset: %v", err)
+	}
+}

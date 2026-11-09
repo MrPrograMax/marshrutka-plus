@@ -39,7 +39,7 @@ func TestAutoAllocateWithEmptyForm(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		token, err := s.sessions.create(1)
+		token, err := s.sessions.create(1, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,7 +89,7 @@ func TestPlanningRoutesRequireOperator(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		token, err := s.sessions.create(1)
+		token, err := s.sessions.create(1, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -29,6 +29,9 @@ func auditValue(entity, key string, value any) string {
 		if value == true {
 			return "Активен"
 		}
+		if entity == "users" {
+			return "Отключён"
+		}
 		return "В архиве"
 	}
 	if text, ok := value.(string); ok {
@@ -37,6 +40,9 @@ func auditValue(entity, key string, value any) string {
 		}
 		if parsed, err := time.Parse(time.RFC3339Nano, text); err == nil {
 			return parsed.In(krat).Format("02.01.2006 15:04")
+		}
+		if key == "role" {
+			return roleRu(models.Role(text))
 		}
 		if key == "region" {
 			return regionRu(models.Region(text))
@@ -72,6 +78,10 @@ func (s *Server) auditHistory(entity string) http.HandlerFunc {
 		if entity != "flights" {
 			data.BackURL = "/" + entity + "/" + strconv.FormatInt(id, 10) + "/edit"
 		}
+		if entity == "users" {
+			data.BackURL = "/users"
+			data.Nav = "users"
+		}
 		if s.d.Audit == nil {
 			http.NotFound(w, r)
 			return
@@ -86,14 +96,14 @@ func (s *Server) auditHistory(entity string) http.HandlerFunc {
 			data.NextURL = r.URL.Path + "?before=" + strconv.FormatInt(events[49].ID, 10)
 		}
 		for _, e := range events {
-			name := map[string]string{"bookings": "Заявка", "dispatches": "Подача", "vehicles": "Машина", "drivers": "Водитель", "flights": "Авиарейс"}[e.Entity]
-			action := map[string]string{"INSERT": "создана запись", "UPDATE": "изменена запись", "DELETE": "удалена запись"}[e.Operation]
+			name := map[string]string{"bookings": "Заявка", "dispatches": "Подача", "vehicles": "Машина", "drivers": "Водитель", "flights": "Авиарейс", "users": "Сотрудник"}[e.Entity]
+			action := map[string]string{"INSERT": "создана запись", "UPDATE": "изменена запись", "DELETE": "удалена запись", "PASSWORD_RESET": "сменён пароль; прежние сессии отозваны"}[e.Operation]
 			row := auditRow{Title: fmt.Sprintf("%s №%d · %s", name, e.EntityID, action), Actor: e.Actor, Time: e.CreatedAt.In(krat).Format("02.01.2006 15:04:05")}
 			for _, f := range []struct{ key, title string }{
 				{"status", "Статус"}, {"dispatch_id", "Подача №"}, {"vehicle_id", "Машина №"}, {"driver_id", "Водитель №"},
 				{"scheduled_at", "Расписание"}, {"estimated_at", "Ожидаемое время"}, {"arrived_at", "Факт посадки"}, {"dispatched_at", "Машина прибыла"}, {"starts_at", "Начало поездки"}, {"ends_at", "Конец поездки"},
 				{"customer_name", "Заказчик"}, {"phone", "Телефон"}, {"dropoff_address", "Адрес"}, {"seats", "Мест"}, {"region", "Район"}, {"pickup_at", "Время забора"}, {"route_position", "Порядок остановки"},
-				{"plate", "Госномер"}, {"name", "Имя / марка"}, {"capacity", "Вместимость"}, {"default_driver_id", "Водитель для автоподбора №"}, {"active", "Доступность"},
+				{"login", "Логин"}, {"role", "Роль"}, {"plate", "Госномер"}, {"name", "Имя / марка"}, {"capacity", "Вместимость"}, {"default_driver_id", "Водитель для автоподбора №"}, {"active", "Доступность"},
 			} {
 				if !reflect.DeepEqual(e.Before[f.key], e.After[f.key]) {
 					row.Changes = append(row.Changes, auditChange{f.title, auditValue(e.Entity, f.key, e.Before[f.key]), auditValue(e.Entity, f.key, e.After[f.key])})

@@ -14,8 +14,8 @@
     {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
     <form method="post" action="/login">
       <input type="hidden" name="next" value="{{.Next}}">
-      <div class="field"><label>Логин</label><input name="login" value="{{.Login}}" autofocus required></div>
-      <div class="field"><label>Пароль</label><input type="password" name="password" required></div>
+      <div class="field"><label for="login-name">Логин</label><input id="login-name" name="login" value="{{.Login}}" autocomplete="username" autofocus required></div>
+      <div class="field"><label for="login-password">Пароль</label><input id="login-password" type="password" name="password" autocomplete="current-password" required></div>
       <button class="btn block" type="submit">Войти</button>
     </form>
   </div>

@@ -76,7 +76,7 @@ func editRequest(t *testing.T, role models.Role, method, path string, values url
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := server.sessions.create(1)
+	token, err := server.sessions.create(1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

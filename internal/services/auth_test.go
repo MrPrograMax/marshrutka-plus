@@ -23,6 +23,20 @@ func newFakeUserRepo() *fakeUserRepo {
 	return &fakeUserRepo{byID: map[int64]*models.User{}, byLogin: map[string]*models.User{}}
 }
 
+func TestPasswordLengthCountsCharacters(t *testing.T) {
+	for _, password := range []string{"ёжик", "1234567"} {
+		if !errors.Is(validatePassword(password), ErrPasswordTooShort) {
+			t.Fatal("short password accepted")
+		}
+	}
+	if !errors.Is(validatePassword(strings.Repeat("я", 40)), ErrPasswordTooLong) {
+		t.Fatal("oversize bcrypt password accepted")
+	}
+	if err := validatePassword("[test] безопасный пароль"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (f *fakeUserRepo) Create(_ context.Context, u *models.User) (int64, error) {
 	if _, ok := f.byLogin[u.Login]; ok {
 		return 0, errors.New("duplicate login")

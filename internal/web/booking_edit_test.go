@@ -45,7 +45,7 @@ func bookingEditRequest(t *testing.T, repo *bookingEditRepo, role models.Role, m
 	req := httptest.NewRequest(method, path, strings.NewReader(values.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if role != "" {
-		token, err := server.sessions.create(1)
+		token, err := server.sessions.create(1, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

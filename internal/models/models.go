@@ -231,14 +231,15 @@ const (
 
 // User — учётная запись сотрудника. Пароль хранится только хэшем.
 type User struct {
-	ID           int64
-	Login        string
-	PasswordHash string // bcrypt-хэш; не логировать и не отдавать в шаблоны
-	Role         Role
-	Name         string
-	Active       bool
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	SecurityVersion int64 // меняется при смене пароля, роли или доступа; отзывает старые сессии
+	ID              int64
+	Login           string
+	PasswordHash    string // bcrypt-хэш; не логировать и не отдавать в шаблоны
+	Role            Role
+	Name            string
+	Active          bool
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 // NotificationChannel — канал доставки уведомления «подана» (решение №3).
