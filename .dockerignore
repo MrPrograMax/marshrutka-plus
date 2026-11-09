@@ -2,5 +2,9 @@
 bin
 .env*
 .local
+.pilot
+output
+tmp
+__pycache__
 *.md
 .claude

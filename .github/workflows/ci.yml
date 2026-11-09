@@ -85,3 +85,37 @@ jobs:
       - name: Stop local stack
         if: always()
         run: docker compose down -v
+
+  pilot:
+    name: pilot backup · restore · rollback
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: PostgreSQL 16 tools
+        run: |
+          if [ ! -x /usr/lib/postgresql/16/bin/pg_ctl ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-16
+          fi
+
+      - name: Install goose
+        run: make tools
+
+      - name: Exercise isolated pilot lifecycle
+        run: |
+          GOOSE="$(go env GOPATH)/bin/goose" python3 scripts/test-pilot.py \
+            --state "$RUNNER_TEMP/pilot-acceptance" \
+            --pg-bin /usr/lib/postgresql/16/bin
+
+      - name: Save acceptance report
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilot-acceptance
+          path: ${{ runner.temp }}/pilot-acceptance/acceptance.json
+          if-no-files-found: error

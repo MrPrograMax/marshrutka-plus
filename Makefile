@@ -19,7 +19,8 @@ export GOOSE_DBSTRING
 
 .PHONY: help build run test vet lint fmt tidy tools \
         migrate-up migrate-down migrate-status migrate-create migrate-reset guard-db \
-        up down down-v local-up local-down local-status clean
+        up down down-v local-up local-down local-status clean \
+        pilot-up pilot-down pilot-status pilot-backup pilot-check
 
 ## help: показать список целей
 help:
@@ -118,3 +119,23 @@ local-down:
 ## local-status: проверить локальное приложение и БД
 local-status:
 	bash scripts/local.sh status
+
+## pilot-up: запустить/обновить отдельный пилот на :8082, состояние в .pilot/
+pilot-up:
+	python3 scripts/pilot.py up
+
+## pilot-down: остановить пилот, сохранив данные, версии и бэкапы
+pilot-down:
+	python3 scripts/pilot.py down
+
+## pilot-status: проверить процессы и готовность пилота
+pilot-status:
+	python3 scripts/pilot.py status
+
+## pilot-backup: создать согласованный бэкап работающего пилота
+pilot-backup:
+	python3 scripts/pilot.py backup
+
+## pilot-check: проверить вместимость, подачи и другие инварианты БД
+pilot-check:
+	python3 scripts/pilot.py check
