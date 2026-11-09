@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -29,9 +31,17 @@ func (f *editVehicleRepo) Update(_ context.Context, v *models.Vehicle) error {
 	return f.saveErr
 }
 
+func (f *editVehicleRepo) Create(_ context.Context, v *models.Vehicle) (int64, error) {
+	f.saved = v
+	return 1, f.saveErr
+}
+
+func (f *editVehicleRepo) List(context.Context) ([]models.Vehicle, error) { return nil, nil }
+
 type editDriverRepo struct {
 	repositories.DriverRepository
-	saved *models.Driver
+	saved   *models.Driver
+	saveErr error
 }
 
 func (f *editDriverRepo) Get(_ context.Context, id int64) (*models.Driver, error) {
@@ -41,6 +51,11 @@ func (f *editDriverRepo) Get(_ context.Context, id int64) (*models.Driver, error
 	return &models.Driver{ID: 1, Name: "[test] Driver", Phone: "+70000000001"}, nil
 }
 func (f *editDriverRepo) Update(_ context.Context, d *models.Driver) error { f.saved = d; return nil }
+
+func (f *editDriverRepo) Create(_ context.Context, d *models.Driver) (int64, error) {
+	f.saved = d
+	return 1, f.saveErr
+}
 
 func (f *editDriverRepo) List(context.Context) ([]models.Driver, error) {
 	return []models.Driver{{ID: 1, Name: "[test] Driver", Active: true}}, nil
@@ -132,6 +147,62 @@ func TestFleetEditValidationAndErrors(t *testing.T) {
 		w = editRequest(t, models.RoleSuper, "GET", path, nil, v, d)
 		if w.Code != 404 {
 			t.Fatalf("missing edit %s: %d", path, w.Code)
+		}
+	}
+}
+
+func TestFleetCreationValidation(t *testing.T) {
+	for _, tc := range []struct{ path, field, value string }{
+		{"vehicles", "plate", " \t\u00a0 "}, {"vehicles", "capacity", "0"},
+		{"vehicles", "capacity", "2147483648"}, {"vehicles", "capacity", "999999999999999999999"},
+		{"drivers", "name", " \t "}, {"drivers", "phone", " \n "},
+	} {
+		t.Run(tc.path+"/"+tc.field+"/"+tc.value, func(t *testing.T) {
+			v, d := &editVehicleRepo{}, &editDriverRepo{}
+			values := url.Values{"plate": {"[test] М001ММ"}, "capacity": {"12"}, "name": {"[test] Имя"}, "phone": {"+70000000001"}}
+			values.Set(tc.field, tc.value)
+			w := editRequest(t, models.RoleSuper, "POST", "/"+tc.path, values, v, d)
+			if v.saved != nil || d.saved != nil || !strings.Contains(w.Body.String(), `role="alert"`) {
+				t.Fatal("invalid form persisted or missing validation error")
+			}
+		})
+	}
+	for _, path := range []string{"vehicles", "drivers"} {
+		v, d := &editVehicleRepo{}, &editDriverRepo{}
+		values := url.Values{"plate": {" \u00a0М001ММ\t "}, "capacity": {"12"}, "name": {" Имя "}, "phone": {" +70000000001 "}}
+		w := editRequest(t, models.RoleSuper, "POST", "/"+path, values, v, d)
+		if w.Code != 303 || path == "vehicles" && (v.saved.Plate != "М001ММ" || v.saved.Name != "Имя") || path == "drivers" && (d.saved.Name != "Имя" || d.saved.Phone != "+70000000001") {
+			t.Fatal("valid values not trimmed or saved")
+		}
+	}
+}
+
+func TestFleetCreationErrorsPreserveForm(t *testing.T) {
+	for _, tc := range []struct {
+		path, message string
+		err           error
+	}{
+		{"vehicles", "уже есть в парке или архиве", repositories.ErrDuplicatePlate},
+		{"vehicles", "Не удалось добавить машину", errors.New("SQLSTATE 23505 secret-detail")},
+		{"drivers", "Не удалось добавить водителя", errors.New("SQLSTATE secret-detail")},
+	} {
+		v, d := &editVehicleRepo{saveErr: tc.err}, &editDriverRepo{saveErr: tc.err}
+		values := url.Values{"plate": {"[test] М001ММ"}, "capacity": {"12"}, "name": {`[test] <Имя>`}, "phone": {"+70000000001"}, "q": {"test"}}
+		w := editRequest(t, models.RoleSuper, "POST", "/"+tc.path, values, v, d)
+		body := w.Body.String()
+		for _, want := range []string{tc.message, `value="[test] &lt;Имя&gt;"`, `value="test"`} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("missing %q", want)
+			}
+		}
+		if strings.Contains(body, "SQLSTATE") || strings.Contains(body, "secret-detail") {
+			t.Fatal("database error leaked")
+		}
+		if tc.path == "vehicles" && (!strings.Contains(body, `value="[test] М001ММ"`) || !strings.Contains(body, `value="12"`)) {
+			t.Fatal("vehicle form cleared")
+		}
+		if tc.path == "drivers" && !strings.Contains(html.UnescapeString(body), `value="+70000000001"`) {
+			t.Fatal("driver form cleared")
 		}
 	}
 }

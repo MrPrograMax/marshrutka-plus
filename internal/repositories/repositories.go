@@ -14,6 +14,8 @@ import (
 type BookingRepository interface {
 	// Create сохраняет заявку и возвращает её ID.
 	Create(ctx context.Context, b *models.Booking) (int64, error)
+	// CreateWithFlight атомарно обновляет расписание и принимает заявку; повтор формы не меняет рейс.
+	CreateWithFlight(ctx context.Context, f *models.Flight, b *models.Booking) (bookingID, flightID int64, err error)
 	// Get возвращает заявку по ID.
 	Get(ctx context.Context, id int64) (*models.Booking, error)
 	// UpdateStatus меняет статус заявки.

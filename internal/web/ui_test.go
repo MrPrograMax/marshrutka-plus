@@ -33,43 +33,35 @@ func TestNormalizeAirline(t *testing.T) {
 	}
 }
 
-type airlineFlights struct {
-	repositories.FlightRepository
-	saved string
-}
-
-func (f *airlineFlights) Upsert(_ context.Context, flight *models.Flight) (int64, error) {
-	f.saved = flight.Airline
-	return 42, nil
-}
-
 type airlineBookings struct {
 	repositories.BookingRepository
 	created bool
 	saved   *models.Booking
+	flight  *models.Flight
 }
 
-func (b *airlineBookings) Create(_ context.Context, booking *models.Booking) (int64, error) {
+func (b *airlineBookings) CreateWithFlight(_ context.Context, flight *models.Flight, booking *models.Booking) (int64, int64, error) {
 	b.created = true
 	b.saved = booking
-	return 10, nil
+	b.flight = flight
+	return 10, 42, nil
 }
 
 func TestCreateBookingNormalizesAirlineBeforePersistence(t *testing.T) {
 	for _, tc := range []struct{ input, code string }{{"Аэрофлот · SU", "SU"}, {"аэрофлот", "SU"}, {"su", "SU"}, {"zz", "ZZ"}, {"Аэ", ""}} {
 		t.Run(tc.input, func(t *testing.T) {
-			flights, bookings := &airlineFlights{}, &airlineBookings{}
-			server, err := New(Deps{Flights: flights, Bookings: bookings})
+			bookings := &airlineBookings{}
+			server, err := New(Deps{Bookings: bookings})
 			if err != nil {
 				t.Fatal(err)
 			}
-			values := url.Values{"request_key": {"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}, "airline": {tc.input}, "number": {"1758"}, "flight_date": {"2026-10-29"}, "scheduled": {"10:00"}, "seats": {"1"}, "region": {"center"}, "customer_name": {"[test] Иван"}}
+			values := url.Values{"request_key": {"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}, "airline": {tc.input}, "number": {"1758"}, "flight_date": {"2026-10-29"}, "scheduled": {"10:00"}, "seats": {"1"}, "region": {"center"}, "customer_name": {"[test] Иван"}, "phone": {"+70000000001"}, "dropoff": {"[test] Адрес"}}
 			req := httptest.NewRequest("POST", "/bookings", strings.NewReader(values.Encode()))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			w := httptest.NewRecorder()
 			server.createBooking(w, req)
-			if flights.saved != tc.code || bookings.created != (tc.code != "") {
-				t.Fatalf("unexpected persistence: airline=%q, booking=%v", flights.saved, bookings.created)
+			if bookings.created != (tc.code != "") || bookings.created && bookings.flight.Airline != tc.code {
+				t.Fatalf("unexpected persistence: flight=%+v, booking=%v", bookings.flight, bookings.created)
 			}
 			if tc.code != "" && w.Code != http.StatusSeeOther {
 				t.Fatalf("status=%d", w.Code)
@@ -93,18 +85,18 @@ func TestCreateBookingCustomerName(t *testing.T) {
 		{strings.Repeat("Я", 200), "1", strings.Repeat("Я", 200), ""},
 		{"[test] Петров", "0", "", "Число мест должно быть положительным"},
 	} {
-		flights, bookings := &airlineFlights{}, &airlineBookings{}
-		server, err := New(Deps{Flights: flights, Bookings: bookings})
+		bookings := &airlineBookings{}
+		server, err := New(Deps{Bookings: bookings})
 		if err != nil {
 			t.Fatal(err)
 		}
-		values := url.Values{"request_key": {"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}, "airline": {"SU"}, "number": {"1758"}, "flight_date": {"2026-10-29"}, "scheduled": {"10:00"}, "seats": {tc.seats}, "region": {"center"}, "customer_name": {tc.name}, "phone": {"+70000000001"}}
+		values := url.Values{"request_key": {"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}, "airline": {"SU"}, "number": {"1758"}, "flight_date": {"2026-10-29"}, "scheduled": {"10:00"}, "seats": {tc.seats}, "region": {"center"}, "customer_name": {tc.name}, "phone": {"+70000000001"}, "dropoff": {"[test] Адрес"}}
 		req := httptest.NewRequest("POST", "/bookings", strings.NewReader(values.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		w := httptest.NewRecorder()
 		server.createBooking(w, req)
 		if tc.wantError != "" {
-			if bookings.created || flights.saved != "" || !strings.Contains(w.Body.String(), tc.wantError) {
+			if bookings.created || !strings.Contains(w.Body.String(), tc.wantError) {
 				t.Fatalf("invalid form persisted or lost error %q", tc.wantError)
 			}
 			formHTML := html.UnescapeString(w.Body.String())
@@ -114,6 +106,36 @@ func TestCreateBookingCustomerName(t *testing.T) {
 		} else if w.Code != http.StatusSeeOther || bookings.saved == nil || bookings.saved.CustomerName != tc.wantName {
 			t.Fatal("customer name was not saved or trimmed")
 		}
+	}
+}
+
+func TestCreateBookingRequiredFieldsAndBounds(t *testing.T) {
+	for _, tc := range []struct{ field, value, wantError string }{
+		{"number", " \t\u00a0 ", "Укажите номер авиарейса"}, {"phone", " \n ", "Укажите номер авиарейса"},
+		{"dropoff", " \t ", "Укажите номер авиарейса"}, {"region", "invalid", "Выберите район"},
+		{"seats", "2147483648", "Число мест"}, {"seats", "999999999999999999999", "Число мест"},
+		{"seats", "2147483647", ""}, {"number", " 1758 ", ""},
+	} {
+		t.Run(tc.field+"/"+tc.value, func(t *testing.T) {
+			bookings := &airlineBookings{}
+			server, err := New(Deps{Bookings: bookings})
+			if err != nil {
+				t.Fatal(err)
+			}
+			values := url.Values{"request_key": {"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}, "airline": {"SU"}, "number": {"1758"}, "flight_date": {"2026-10-29"}, "scheduled": {"10:00"}, "seats": {"1"}, "region": {"center"}, "customer_name": {"[test] Иван"}, "phone": {" +70000000001 "}, "dropoff": {" [test] Адрес "}}
+			values.Set(tc.field, tc.value)
+			req := httptest.NewRequest("POST", "/bookings", strings.NewReader(values.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			w := httptest.NewRecorder()
+			server.createBooking(w, req)
+			if tc.wantError != "" {
+				if bookings.created || !strings.Contains(w.Body.String(), tc.wantError) || !strings.Contains(w.Body.String(), `value="[test] Иван"`) {
+					t.Fatal("invalid fields persisted or form lost")
+				}
+			} else if w.Code != 303 || bookings.saved == nil || bookings.saved.Phone != "+70000000001" || bookings.saved.DropoffAddr != "[test] Адрес" || bookings.flight.Number != "1758" {
+				t.Fatal("valid fields not normalized")
+			}
+		})
 	}
 }
 

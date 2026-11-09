@@ -301,6 +301,7 @@ type newData struct {
 
 type fleetData struct {
 	page
+	Form         fleetCreateForm
 	Vehicles     []models.Vehicle
 	Drivers      []models.Driver
 	Error        string
@@ -515,12 +516,12 @@ func (s *Server) createBooking(w http.ResponseWriter, r *http.Request) {
 		DateISO:      r.FormValue("flight_date"),
 		Scheduled:    r.FormValue("scheduled"),
 		Airline:      r.FormValue("airline"),
-		Number:       r.FormValue("number"),
+		Number:       strings.TrimSpace(r.FormValue("number")),
 		Seats:        r.FormValue("seats"),
 		Region:       r.FormValue("region"),
 		CustomerName: strings.TrimSpace(r.FormValue("customer_name")),
-		Phone:        r.FormValue("phone"),
-		Dropoff:      r.FormValue("dropoff"),
+		Phone:        strings.TrimSpace(r.FormValue("phone")),
+		Dropoff:      strings.TrimSpace(r.FormValue("dropoff")),
 		AcceptedBy:   acceptedName(r), // кто принял — вошедший оператор, не поле формы
 	}
 
@@ -538,8 +539,16 @@ func (s *Server) createBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	seats, err := strconv.Atoi(form.Seats)
-	if err != nil || seats < 1 {
-		s.renderErr(w, form, "Число мест должно быть положительным.")
+	if err != nil || seats < 1 || seats > 2147483647 {
+		s.renderErr(w, form, "Число мест должно быть положительным целым числом не больше 2147483647.")
+		return
+	}
+	if form.Number == "" || form.Phone == "" || form.Dropoff == "" {
+		s.renderErr(w, form, "Укажите номер авиарейса, телефон и адрес пассажира.")
+		return
+	}
+	if form.Region != string(models.RegionCenter) && form.Region != string(models.RegionTalnakh) && form.Region != string(models.RegionKayerkan) {
+		s.renderErr(w, form, "Выберите район из списка.")
 		return
 	}
 	date, err := time.ParseInLocation("2006-01-02", form.DateISO, time.UTC)
@@ -568,25 +577,15 @@ func (s *Server) createBooking(w http.ResponseWriter, r *http.Request) {
 		s.renderErr(w, form, planningError(err))
 		return
 	}
-	flightID, err := s.d.Flights.Upsert(r.Context(), &models.Flight{
+	_, flightID, err := s.d.Bookings.CreateWithFlight(r.Context(), &models.Flight{
 		Direction:   form.Direction,
 		Airline:     airline,
 		Number:      form.Number,
 		FlightDate:  date,
 		ScheduledAt: scheduledAt,
-	})
-	if err != nil {
-		if errors.Is(err, repositories.ErrInvalidWindow) {
-			s.renderErr(w, form, "Это время вылета конфликтует с уже назначенным забором или поездкой. Проверьте время рейса.")
-		} else {
-			s.renderErr(w, form, "Не удалось сохранить рейс. Проверьте данные и повторите попытку.")
-		}
-		return
-	}
-	if _, err := s.d.Bookings.Create(r.Context(), &models.Booking{
+	}, &models.Booking{
 		RequestKey:   form.RequestKey,
 		PickupAt:     pickup,
-		FlightID:     flightID,
 		Seats:        seats,
 		CustomerName: form.CustomerName,
 		Phone:        form.Phone,
@@ -595,9 +594,12 @@ func (s *Server) createBooking(w http.ResponseWriter, r *http.Request) {
 		Channel:      models.ChannelPhone,
 		Status:       models.StatusNew,
 		AcceptedBy:   form.AcceptedBy,
-	}); err != nil {
+	})
+	if err != nil {
 		if errors.Is(err, repositories.ErrRequestReused) {
 			s.renderErr(w, form, "Эта форма уже отправлена. Проверьте заявку на доске. Для ещё одной заявки откройте раздел «Принять заявку» заново.")
+		} else if errors.Is(err, repositories.ErrInvalidWindow) {
+			s.renderErr(w, form, "Это время вылета конфликтует с уже назначенным забором или поездкой. Проверьте время рейса.")
 		} else {
 			s.renderErr(w, form, "Не удалось сохранить заявку. Попробуйте ещё раз.")
 		}
@@ -712,6 +714,14 @@ func (s *Server) fleet(w http.ResponseWriter, r *http.Request) {
 
 // renderFleet собирает и рисует страницу парка; msg — необязательная ошибка формы.
 func (s *Server) renderFleet(w http.ResponseWriter, r *http.Request, msg string) {
+	s.renderFleetForm(w, r, msg, fleetCreateForm{Capacity: "8"})
+}
+
+type fleetCreateForm struct {
+	Plate, Name, Phone, Capacity string
+}
+
+func (s *Server) renderFleetForm(w http.ResponseWriter, r *http.Request, msg string, form fleetCreateForm) {
 	vehicles, err := s.d.Vehicles.List(r.Context())
 	if err != nil {
 		s.fail(w, "список машин", err)
@@ -725,32 +735,40 @@ func (s *Server) renderFleet(w http.ResponseWriter, r *http.Request, msg string)
 	data := filterFleet(vehicles, drivers, r.FormValue("view"), r.FormValue("q"), r.FormValue("archive") == "1")
 	data.page = s.page(r, "Парк", "fleet")
 	data.Error = msg
+	data.Form = form
 	s.render(w, "fleet", data)
 }
 
 func (s *Server) createVehicle(w http.ResponseWriter, r *http.Request) {
-	plate := r.FormValue("plate")
-	capacity, err := strconv.Atoi(r.FormValue("capacity"))
-	if plate == "" || err != nil || capacity < 1 {
-		s.renderFleet(w, r, "Укажите гос-номер и вместимость (целое ≥ 1).")
+	form := fleetCreateForm{Plate: strings.TrimSpace(r.FormValue("plate")), Name: strings.TrimSpace(r.FormValue("name")), Capacity: r.FormValue("capacity")}
+	r.Form.Set("view", "vehicles")
+	r.Form.Set("archive", "0")
+	capacity, err := strconv.Atoi(form.Capacity)
+	if form.Plate == "" || err != nil || capacity < 1 || capacity > 2147483647 {
+		s.renderFleetForm(w, r, "Укажите госномер и положительное целое число мест не больше 2147483647.", form)
 		return
 	}
-	if _, err := s.d.Vehicles.Create(r.Context(), &models.Vehicle{Plate: plate, Name: r.FormValue("name"), Capacity: capacity}); err != nil {
-		s.renderFleet(w, r, "Не удалось добавить машину: "+err.Error())
+	if _, err := s.d.Vehicles.Create(r.Context(), &models.Vehicle{Plate: form.Plate, Name: form.Name, Capacity: capacity}); err != nil {
+		msg := "Не удалось добавить машину. Попробуйте ещё раз."
+		if errors.Is(err, repositories.ErrDuplicatePlate) {
+			msg = "Машина с таким госномером уже есть в парке или архиве. Укажите другой госномер."
+		}
+		s.renderFleetForm(w, r, msg, form)
 		return
 	}
 	http.Redirect(w, r, fleetURL("vehicles", r.FormValue("q"), r.FormValue("archive") == "1"), http.StatusSeeOther)
 }
 
 func (s *Server) createDriver(w http.ResponseWriter, r *http.Request) {
-	name := r.FormValue("name")
-	phone := r.FormValue("phone")
-	if name == "" || phone == "" {
-		s.renderFleet(w, r, "Укажите ФИО и телефон водителя.")
+	form := fleetCreateForm{Name: strings.TrimSpace(r.FormValue("name")), Phone: strings.TrimSpace(r.FormValue("phone"))}
+	r.Form.Set("view", "drivers")
+	r.Form.Set("archive", "0")
+	if form.Name == "" || form.Phone == "" {
+		s.renderFleetForm(w, r, "Укажите ФИО и телефон водителя.", form)
 		return
 	}
-	if _, err := s.d.Drivers.Create(r.Context(), &models.Driver{Name: name, Phone: phone}); err != nil {
-		s.renderFleet(w, r, "Не удалось добавить водителя: "+err.Error())
+	if _, err := s.d.Drivers.Create(r.Context(), &models.Driver{Name: form.Name, Phone: form.Phone}); err != nil {
+		s.renderFleetForm(w, r, "Не удалось добавить водителя. Попробуйте ещё раз.", form)
 		return
 	}
 	http.Redirect(w, r, fleetURL("drivers", r.FormValue("q"), r.FormValue("archive") == "1"), http.StatusSeeOther)

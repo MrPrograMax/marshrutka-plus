@@ -63,17 +63,17 @@
     <h2>{{if eq .View "drivers"}}Добавить водителя{{else}}Добавить машину{{end}}</h2>
     {{if eq .View "drivers"}}
     <form method="post" action="/drivers" class="add-form">
-      <input type="hidden" name="view" value="drivers">
-      <div class="field"><label for="driver-name">ФИО</label><input id="driver-name" name="name" placeholder="Иванов Иван Иванович" required></div>
-      <div class="field"><label for="driver-phone">Телефон</label><input id="driver-phone" name="phone" type="tel" placeholder="+7 999 000 00 00" required></div>
+      <input type="hidden" name="view" value="drivers"><input type="hidden" name="q" value="{{.Query}}">
+      <div class="field"><label for="driver-name">ФИО</label><input id="driver-name" value="{{.Form.Name}}" name="name" placeholder="Иванов Иван Иванович" required></div>
+      <div class="field"><label for="driver-phone">Телефон</label><input id="driver-phone" value="{{.Form.Phone}}" name="phone" type="tel" placeholder="+7 999 000 00 00" required></div>
       <button class="btn" type="submit">Добавить водителя</button>
     </form>
     {{else}}
     <form method="post" action="/vehicles" class="add-form">
-      <input type="hidden" name="view" value="vehicles">
-      <div class="field"><label for="vehicle-plate">Госномер</label><input id="vehicle-plate" name="plate" placeholder="Х123ХХ24" required></div>
-      <div class="field"><label for="vehicle-name">Марка</label><input id="vehicle-name" name="name" placeholder="Ford Transit"></div>
-      <div class="field capacity-field"><label for="vehicle-capacity">Мест</label><input id="vehicle-capacity" type="number" name="capacity" min="1" value="8" required></div>
+      <input type="hidden" name="view" value="vehicles"><input type="hidden" name="q" value="{{.Query}}">
+      <div class="field"><label for="vehicle-plate">Госномер</label><input id="vehicle-plate" name="plate" placeholder="Х123ХХ24" required value="{{.Form.Plate}}"></div>
+      <div class="field"><label for="vehicle-name">Марка</label><input id="vehicle-name" name="name" placeholder="Ford Transit" value="{{.Form.Name}}"></div>
+      <div class="field capacity-field"><label for="vehicle-capacity">Мест</label><input id="vehicle-capacity" type="number" name="capacity" min="1" max="2147483647" required value="{{.Form.Capacity}}"></div>
       <button class="btn" type="submit">Добавить машину</button>
     </form>
     {{end}}

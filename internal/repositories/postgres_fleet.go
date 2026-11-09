@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	sq "github.com/Masterminds/squirrel"
@@ -65,7 +66,7 @@ func (r *PostgresVehicleRepository) Update(ctx context.Context, v *models.Vehicl
 			return ErrCapacityExceeded
 		}
 	}
-	query, args, err := builder.Update("vehicles").Set("plate", v.Plate).
+	query, args, err := builder.Update("vehicles").Set("plate", strings.TrimSpace(v.Plate)).
 		Set("name", v.Name).Set("default_driver_id", v.DefaultDriverID).Set("capacity", v.Capacity).Set("updated_at", sq.Expr("now()")).
 		Where(sq.Eq{"id": v.ID}).ToSql()
 	if err != nil {
@@ -94,7 +95,7 @@ func (r *PostgresVehicleRepository) Update(ctx context.Context, v *models.Vehicl
 func (r *PostgresVehicleRepository) Create(ctx context.Context, v *models.Vehicle) (int64, error) {
 	query, args, err := builder.Insert("vehicles").
 		Columns("plate", "name", "capacity", "default_driver_id").
-		Values(v.Plate, v.Name, v.Capacity, v.DefaultDriverID).
+		Values(strings.TrimSpace(v.Plate), v.Name, v.Capacity, v.DefaultDriverID).
 		Suffix("RETURNING id").
 		ToSql()
 	if err != nil {
@@ -102,6 +103,10 @@ func (r *PostgresVehicleRepository) Create(ctx context.Context, v *models.Vehicl
 	}
 	var id int64
 	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&id); err != nil {
+		var pgerr *pgconn.PgError
+		if errors.As(err, &pgerr) && pgerr.Code == "23505" {
+			return 0, ErrDuplicatePlate
+		}
 		return 0, fmt.Errorf("create vehicle: %w", err)
 	}
 	return id, nil

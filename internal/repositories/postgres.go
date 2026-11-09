@@ -59,6 +59,14 @@ func (r *PostgresBookingRepository) Create(ctx context.Context, b *models.Bookin
 	if err := lockPlanning(ctx, tx); err != nil {
 		return 0, err
 	}
+	id, err := createBookingTx(ctx, tx, b)
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
+}
+
+func createBookingTx(ctx context.Context, tx *sql.Tx, b *models.Booking) (int64, error) {
 	if err := checkPickup(ctx, tx, b.FlightID, nil, b.PickupAt); err != nil {
 		return 0, err
 	}
@@ -87,7 +95,56 @@ func (r *PostgresBookingRepository) Create(ctx context.Context, b *models.Bookin
 		}
 		return 0, fmt.Errorf("create booking: %w", err)
 	}
-	return id, tx.Commit()
+	return id, nil
+}
+
+// CreateWithFlight сохраняет рейс и заявку вместе, проверяя повтор формы до изменения расписания.
+func (r *PostgresBookingRepository) CreateWithFlight(ctx context.Context, f *models.Flight, b *models.Booking) (int64, int64, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockPlanning(ctx, tx); err != nil {
+		return 0, 0, err
+	}
+	direction := f.Direction
+	if direction == "" {
+		direction = models.Arrival
+	}
+	if b.RequestKey != "" {
+		var bookingID, flightID int64
+		var same bool
+		err := tx.QueryRowContext(ctx, `SELECT b.id, b.flight_id,
+			f.airline=$2 AND f.number=$3 AND f.flight_date=$4::date AND f.direction=$5 AND f.scheduled_at=$6
+			AND b.seats=$7 AND b.customer_name=$8 AND b.phone=$9 AND b.dropoff_address=$10
+			AND b.region=$11 AND b.channel=$12 AND b.accepted_by IS NOT DISTINCT FROM $13::text
+			AND b.pickup_at IS NOT DISTINCT FROM $14::timestamptz
+			FROM bookings b JOIN flights f ON f.id=b.flight_id WHERE b.request_key=$1`,
+			b.RequestKey, f.Airline, f.Number, f.FlightDate.Format("2006-01-02"), direction, f.ScheduledAt,
+			b.Seats, b.CustomerName, b.Phone, b.DropoffAddr, b.Region, b.Channel, nullableStr(b.AcceptedBy), b.PickupAt).
+			Scan(&bookingID, &flightID, &same)
+		if err == nil {
+			if !same {
+				return 0, 0, ErrRequestReused
+			}
+			return bookingID, flightID, tx.Commit()
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, 0, fmt.Errorf("check booking request: %w", err)
+		}
+	}
+	flightID, err := upsertFlightTx(ctx, tx, f)
+	if err != nil {
+		return 0, 0, err
+	}
+	booking := *b
+	booking.FlightID = flightID
+	bookingID, err := createBookingTx(ctx, tx, &booking)
+	if err != nil {
+		return 0, 0, err
+	}
+	return bookingID, flightID, tx.Commit()
 }
 
 func (r *PostgresBookingRepository) Get(ctx context.Context, id int64) (*models.Booking, error) {
@@ -193,6 +250,22 @@ var flightColumns = []string{
 // и возвращает его ID. У существующего рейса меняется только расписание:
 // статус, ETA и факт посадки обновляет UpdateStatus, а не приём новой заявки.
 func (r *PostgresFlightRepository) Upsert(ctx context.Context, f *models.Flight) (int64, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockPlanning(ctx, tx); err != nil {
+		return 0, err
+	}
+	id, err := upsertFlightTx(ctx, tx, f)
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
+}
+
+func upsertFlightTx(ctx context.Context, tx *sql.Tx, f *models.Flight) (int64, error) {
 	direction := f.Direction
 	if direction == "" {
 		direction = models.Arrival
@@ -213,14 +286,6 @@ func (r *PostgresFlightRepository) Upsert(ctx context.Context, f *models.Flight)
 	if err != nil {
 		return 0, err
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := lockPlanning(ctx, tx); err != nil {
-		return 0, err
-	}
 	var id int64
 	if err := tx.QueryRowContext(ctx, query, args...).Scan(&id); err != nil {
 		return 0, fmt.Errorf("upsert flight: %w", err)
@@ -237,7 +302,7 @@ func (r *PostgresFlightRepository) Upsert(ctx context.Context, f *models.Flight)
 			return 0, ErrInvalidWindow
 		}
 	}
-	return id, tx.Commit()
+	return id, nil
 }
 
 // UpdateStatus обновляет статус и факт-времена рейса по ID.

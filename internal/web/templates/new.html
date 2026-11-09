@@ -24,7 +24,7 @@
     </div>
     <hr style="border:0;border-top:1px solid var(--border);margin:6px 0 14px">
     <div class="row2">
-      <div class="field"><label for="new-seats">Мест</label><input id="new-seats" type="number" name="seats" min="1" value="{{.Seats}}" required></div>
+      <div class="field"><label for="new-seats">Мест</label><input id="new-seats" type="number" name="seats" min="1" max="2147483647" value="{{.Seats}}" required></div>
       <div class="field"><label for="new-region">Район</label>
         <select id="new-region" name="region">
           <option value="kayerkan"{{if eq .Region "kayerkan"}} selected{{end}}>Кайеркан</option>
