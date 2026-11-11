@@ -1,0 +1,41 @@
+{{define "guide"}}
+{{template "layout-head" .}}
+<div class="screen-head"><h1>Помощь</h1><span class="sub">Как работать в «Маршрутка Плюс»</span></div>
+<form class="card guide-search" action="/help" method="get" role="search">
+  <div class="field"><label for="guide-query">Что хотите сделать?</label><input id="guide-query" type="search" name="q" value="{{.Query}}" placeholder="Например: неявка, нет мест, время забора" aria-describedby="guide-search-hint"></div>
+  <button type="submit" class="btn">Найти</button>
+  {{if .Query}}<a class="btn ghost" href="/help">Сбросить поиск</a>{{end}}
+  <p id="guide-search-hint" class="guide-search-hint">Поиск по инструкциям. Если не знаете, с чего начать, откройте «Первая заявка».</p>
+</form>
+<a class="guide-jump" href="#guide-contents">Перейти к оглавлению ↓</a>
+<div class="guide-layout">
+  <nav id="guide-contents" class="card guide-contents" aria-label="Темы помощи">
+    {{range .Groups}}<div class="guide-group"><h2>{{.Title}}</h2>{{range .Topics}}<a href="/help?topic={{.ID}}" {{if $.Topic}}{{if eq $.Topic.ID .ID}}aria-current="page"{{end}}{{end}}>{{.Title}}</a>{{end}}</div>{{end}}
+  </nav>
+  <div class="guide-main">
+    {{if .Query}}
+    <section aria-labelledby="guide-results-title">
+      <h2 id="guide-results-title" class="guide-results-title">Результаты поиска</h2>
+      <p role="status" class="guide-result-count">По запросу «{{.Query}}» найдено тем: {{len .Matches}}</p>
+      {{range .Matches}}<article class="card guide-result"><h3><a href="/help?topic={{.ID}}">{{.Title}}</a></h3><p>{{.Lead}}</p><span class="guide-group-label">{{.Group}}</span></article>
+      {{else}}<div class="card guide-empty"><h3>Подходящей инструкции пока не нашли</h3><p>Попробуйте одно-два слова: «машина», «неявка» или «пароль». Можно выбрать тему в оглавлении или вернуться к быстрому старту.</p><a class="btn ghost" href="/help">Открыть быстрый старт</a></div>{{end}}
+    </section>
+    {{else if .Topic}}
+    <article class="card guide-article" aria-labelledby="guide-topic-title">
+      <div class="guide-group-label">{{.Topic.Group}}</div>
+      <h2 id="guide-topic-title">{{.Topic.Title}}</h2>
+      <p class="guide-lead">{{.Topic.Lead}}</p>
+      {{range .Topic.Paragraphs}}<p>{{.}}</p>{{end}}
+      {{if .Topic.Terms}}<dl class="guide-terms">{{range .Topic.Terms}}<div><dt>{{.Name}}</dt><dd>{{.Meaning}}</dd></div>{{end}}</dl>{{end}}
+      {{if .Topic.Steps}}<ol class="guide-steps">{{range .Topic.Steps}}<li>{{.}}</li>{{end}}</ol>{{end}}
+      {{if .Topic.Notes}}<aside class="guide-notes" aria-label="Что учитывать">{{range .Topic.Notes}}<p>{{.}}</p>{{end}}</aside>{{end}}
+      {{if .Topic.Links}}<div class="guide-links">{{range .Topic.Links}}<a class="btn ghost" href="{{.URL}}">{{.Label}}</a>{{end}}</div>{{end}}
+    </article>
+    {{else}}
+    <div class="card guide-empty"><h2>Тема недоступна</h2><p>Возможно, ссылка устарела или инструкция относится к другой роли. Выберите тему в оглавлении или воспользуйтесь поиском.</p><a class="btn ghost" href="/help">Открыть быстрый старт</a></div>
+    {{end}}
+    <p class="guide-footer">Не нашли ответ? Передайте старшему смены, что хотели сделать и какое сообщение показала программа.</p>
+  </div>
+</div>
+{{template "layout-foot" .}}
+{{end}}

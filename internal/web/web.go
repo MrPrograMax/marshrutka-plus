@@ -100,6 +100,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /drivers/{id}/history", s.guard(fleetRoles, s.auditHistory("drivers")))
 	mux.HandleFunc("GET /", s.guard(dispatchRoles, s.board))
 	mux.HandleFunc("GET /airport", s.guard(dispatchRoles, s.airport))
+	mux.HandleFunc("GET /help", s.guard(dispatchRoles, s.guide))
 	mux.HandleFunc("GET /flights/{id}/schedule", s.guard(dispatchRoles, s.editFlightSchedule))
 	mux.HandleFunc("POST /flights/{id}/schedule", s.guard(dispatchRoles, s.editFlightSchedule))
 	mux.HandleFunc("GET /flights/{id}", s.guard(dispatchRoles, s.flightDetail))
