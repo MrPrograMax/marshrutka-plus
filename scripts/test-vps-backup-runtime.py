@@ -74,6 +74,48 @@ def require_test_scope(args):
     return state, env_file, release, values
 
 
+def exercise_local_storage(state, release, values, project_name):
+    """Use the production local-backup branch against the same disposable PG16."""
+    local_env = state / "local-only.env"
+    local_values = dict(values, BACKUP_MODE="local")
+    local_env.write_text("".join(f"{key}={value}\n" for key, value in local_values.items()))
+    local_env.chmod(0o600)
+    os.environ.update(values)
+    # The canonical env file must win even when the caller's mode disagrees.
+    os.environ["BACKUP_MODE"] = "offsite"
+    for key in ("RESTIC_REPOSITORY", "RESTIC_PASSWORD_FILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "BACKUP_OFFSITE_CONFIRMED"):
+        os.environ.pop(key, None)
+    manager = backup.Backup(release, local_env, state / "local-only-copies", project_name)
+    try:
+        if manager.storage_mode != "local":
+            raise RuntimeError("Local backup mode must come from the canonical env file.")
+        manager.sql("CREATE TABLE public.backup_local_probe (id integer PRIMARY KEY, label text NOT NULL); "
+                    "INSERT INTO public.backup_local_probe VALUES (1,'[test] local-only backup');")
+        source_before = manager.fingerprints()
+        archive = manager.backup()
+        metadata = json.loads(archive.with_suffix(".json").read_text())
+        success = json.loads((manager.directory / "last-success.json").read_text())
+        if (metadata.get("storage_mode") != "local" or success.get("storage_mode") != "local"
+                or success.get("offsite_snapshot") is not None):
+            raise RuntimeError("A local backup must not claim an independent copy.")
+        if metadata["sha256"] != backup.digest(archive) or metadata["tables"] != source_before:
+            raise RuntimeError("The local dump and metadata do not match the live source snapshot.")
+        if (state / "backup.env").exists() or (state / "offsite-verified.json").exists():
+            raise RuntimeError("The local test must not invent external storage configuration or evidence.")
+        report = manager.restore(archive.name)
+        restored = report["database"]
+        if manager.sql("SELECT id FROM public.backup_local_probe ORDER BY id;", restored) != "1":
+            raise RuntimeError("The local restore did not recover its passenger-data probe.")
+        if manager.fingerprints() != source_before:
+            raise RuntimeError("Local restoration modified the source database.")
+        manager.run(manager.pg("dropdb", restored, database="postgres"))
+        manager.sql("DROP TABLE public.backup_local_probe;")
+        print("Native BACKUP_MODE=local without S3/Restic configuration, dump/JSON and separate PG16 restore: passed")
+        print("Restored local application /healthz, unchanged source and no offsite success claim: passed")
+    finally:
+        manager.lock.close()
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -138,6 +180,7 @@ def main():
         print("This isolated local repository does NOT verify independent offsite storage or public HTTPS.")
     finally:
         manager.lock.close()
+    exercise_local_storage(state, release, values, args.project_name)
 
 
 if __name__ == "__main__":

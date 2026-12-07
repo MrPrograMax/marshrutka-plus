@@ -26,6 +26,12 @@ REQUIRED_CHECKS = {"overfull_dispatches", "active_bookings_in_closed_dispatches"
                    "duplicate_running_driver", "missing_active_super", "pickup_after_departure"}
 
 
+def backup_mode(value="offsite"):
+    if value not in ("offsite", "local"):
+        raise RuntimeError("BACKUP_MODE должен быть offsite или local; пустое значение недопустимо.")
+    return value
+
+
 def private_file(path):
     path = Path(path).absolute()
     if path.is_symlink() or not path.is_file():
@@ -160,6 +166,10 @@ class Control:
             raise RuntimeError("RELEASE_SHA должен быть полным SHA Git из 40 символов.")
         return value
 
+    @property
+    def backup_mode(self):
+        return backup_mode(self.config.get("BACKUP_MODE", "offsite"))
+
     def verify_release(self):
         revision = self.revision
         if self.release.stat().st_uid != os.geteuid() or self.release.stat().st_mode & 0o022:
@@ -191,6 +201,7 @@ class Control:
         return evidence
 
     def verify_config(self):
+        self.backup_mode  # Reject unknown/explicitly empty modes before any external action.
         domain = self.config.get("DOMAIN", "")
         if (len(domain) > 253 or not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", domain)
                 or domain.endswith((".localhost", ".local", ".invalid", ".test"))):
@@ -225,9 +236,15 @@ class Control:
     def run_backup(self, command, *, release=None, env_file=None):
         release = Path(release or self.release)
         env_file = Path(env_file or self.env_file)
+        source = read_env(env_file)
+        mode = backup_mode(source.get("BACKUP_MODE", "offsite"))
         env = self.env.copy()
-        env.update(read_env(env_file))
-        env.update(self.offsite_env())
+        env.pop("BACKUP_MODE", None)
+        env.update(source)
+        if mode == "offsite" or command in ("offsite-check", "fetch", "retention"):
+            env.update(self.offsite_env())
+        # A target release, backup.env or inherited shell must not change the active release's choice.
+        env["BACKUP_MODE"] = mode
         return self.run([sys.executable, str(release / "deploy/pilot/backup.py"), "--release", str(release),
                          "--env-file", str(env_file), "--backup-dir", str(BACKUP_DIRECTORY),
                          "--project-name", self.project_name, command], env=env, timeout=1800)
@@ -270,12 +287,14 @@ class Control:
             current = self.current_record()
             if marker != self.revision or not current or current.get("revision") != self.revision:
                 raise RuntimeError("Первый запуск не принят или маркер не совпал с версией.")
+            if backup_mode(current.get("backup_mode", "offsite")) != self.backup_mode:
+                raise RuntimeError("Режим резервных копий изменился после приёмки; требуется управляемое обновление.")
             if hashlib.sha256(self.env_file.read_bytes()).hexdigest() != current["env_sha256"]:
                 raise RuntimeError("Настройки изменились после приёмки; требуется управляемое обновление.")
             self.verify_image()
             if for_start:
                 self.check_database()
-        else:
+        elif self.backup_mode == "offsite":
             self.verify_offsite()
         return ci
 
@@ -294,6 +313,18 @@ class Control:
     def status(self):
         state_path = self.directory / "deployment.json"
         state = read_json(state_path) if state_path.exists() else {}
+        current = state.get("current") or {}
+        if not isinstance(current, dict):
+            raise RuntimeError("Повреждён манифест активной версии.")
+        configured_mode = self.backup_mode
+        accepted_mode = backup_mode(current.get("backup_mode", "offsite")) if current else None
+        marker = self.directory / "deployed.sha"
+        accepted = bool(marker.exists() and current
+                        and private_file(marker).read_text().strip() == self.revision
+                        and current.get("revision") == self.revision
+                        and accepted_mode == configured_mode
+                        and current.get("env_sha256") == hashlib.sha256(self.env_file.read_bytes()).hexdigest()
+                        and not (self.directory / "maintenance.json").exists())
         services = []
         try:
             output = self.run(self.compose + ["ps", "--all", "--format", "json"])
@@ -301,8 +332,9 @@ class Control:
             services = [{key: item.get(key, "") for key in ("Service", "State", "Health")} for item in items]
         except (RuntimeError, ValueError):
             services = [{"State": "unavailable"}]
-        return {"configured_revision": self.revision, "deployed_revision": state.get("current", {}).get("revision"),
-                "accepted": (self.directory / "deployed.sha").exists(),
+        return {"configured_revision": self.revision, "deployed_revision": current.get("revision"),
+                "configured_backup_mode": configured_mode, "accepted_backup_mode": accepted_mode,
+                "accepted": accepted,
                 "maintenance": (self.directory / "maintenance.json").exists(), "services": services}
 
     def verify_layout(self):
@@ -350,6 +382,7 @@ class Control:
     def activate(self, current, ci):
         data = self.env_file.read_bytes()
         record = {"revision": self.revision, "release": str(self.release), "image": self.config["APP_IMAGE"],
+                  "backup_mode": self.backup_mode,
                   "schema_sha256": release_manifest(self.release, self.revision)["schema_sha256"],
                   "env_sha256": hashlib.sha256(data).hexdigest(), "ci_evidence": ci}
         if current:

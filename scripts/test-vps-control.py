@@ -4,6 +4,7 @@ import datetime as dt
 import fcntl
 import hashlib
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -15,6 +16,7 @@ SPEC = importlib.util.spec_from_file_location("vps_control", SOURCE / "deploy/pi
 control = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(control)
 REAL_RUN = control.Control.run
+REAL_RUN_BACKUP = control.Control.run_backup
 REVISION = "a" * 40
 PREVIOUS = "b" * 40
 
@@ -75,23 +77,35 @@ class ControlTests(unittest.TestCase):
         (path / "scripts/pilot-check.sql").write_text("fixture invariant query")
         return path.resolve()
 
-    def write_env(self, path, revision):
+    def write_env(self, path, revision, backup_mode=None):
         value = {"DOMAIN": "pilot.example.org", "ACME_EMAIL": "admin@example.org", "RELEASE_SHA": revision,
                  "APP_IMAGE": "marshrutka-plus:" + revision, "POSTGRES_PASSWORD": "1" * 48,
                  "OWNER_DB_PASSWORD": "2" * 48, "APP_DB_PASSWORD": "3" * 48}
+        if backup_mode is not None:
+            value["BACKUP_MODE"] = backup_mode
         control.atomic_write(path, "\n".join(key + "=" + item for key, item in value.items()).encode())
+
+    def use_backup_mode(self, mode):
+        self.write_env(self.env_file, REVISION, mode)
+        self.instance = control.Control(self.release, self.env_file)
+
+    def remove_offsite_configuration(self):
+        for name in ("backup.env", "offsite-verified.json"):
+            (self.settings / name).unlink(missing_ok=True)
 
     def ci_evidence(self, revision):
         return {"revision": revision, "ci": [{"event": event, "status": "completed", "conclusion": "success",
                 "url": "https://github.com/MrPrograMax/marshrutka-plus/actions/runs/123"} for event in ("push", "pull_request")]}
 
-    def active_record(self):
+    def active_record(self, backup_mode=None):
         old_release = self.make_release(PREVIOUS)
         active = self.settings / "active.env"
-        self.write_env(active, PREVIOUS)
+        self.write_env(active, PREVIOUS, backup_mode)
         record = {"revision": PREVIOUS, "release": str(old_release), "image": "marshrutka-plus:" + PREVIOUS,
                   "schema_sha256": "schema1", "env_sha256": hashlib.sha256(active.read_bytes()).hexdigest(),
                   "ci_evidence": self.ci_evidence(PREVIOUS)}
+        if backup_mode is not None:
+            record["backup_mode"] = backup_mode
         control.write_json(self.settings / "deployment.json", {"current": record, "previous": None})
         control.atomic_write(self.settings / "deployed.sha", (PREVIOUS + "\n").encode())
         return record
@@ -208,7 +222,8 @@ class ControlTests(unittest.TestCase):
         data = self.env_file.read_bytes()
         control.atomic_write(self.settings / "active.env", data)
         record = {"revision": REVISION, "release": str(self.release), "image": "marshrutka-plus:" + REVISION,
-                  "schema_sha256": "schema1", "env_sha256": hashlib.sha256(data).hexdigest(), "ci_evidence": self.evidence}
+                  "schema_sha256": "schema1", "env_sha256": hashlib.sha256(data).hexdigest(), "ci_evidence": self.evidence,
+                  "backup_mode": self.instance.backup_mode}
         control.write_json(self.settings / "deployment.json", {"current": record, "previous": None})
         control.atomic_write(self.settings / "deployed.sha", (REVISION + "\n").encode())
 
@@ -305,6 +320,145 @@ class ControlTests(unittest.TestCase):
                 self.instance.rollback()
         self.assertEqual(self.env_file.read_bytes(), before)
         self.assertFalse(any("stop" in args or "up" in args for args in self.calls))
+
+    def test_default_offsite_mode_refuses_missing_recovery_evidence(self):
+        self.remove_offsite_configuration()
+        with mock.patch.dict(os.environ, {"BACKUP_MODE": "local"}):
+            instance = control.Control(self.release, self.env_file)
+            with self.assertRaises((RuntimeError, OSError)):
+                instance.deploy(True)
+        self.assert_no_app_start()
+
+    def test_local_validate_needs_no_offsite_files_or_calls(self):
+        self.use_backup_mode("local")
+        self.remove_offsite_configuration()
+        with mock.patch.object(self.instance, "run_backup", side_effect=AssertionError("unexpected external backup operation")):
+            self.instance.validate()
+        self.assert_no_app_start()
+
+    def test_empty_or_unknown_backup_mode_is_refused_before_start(self):
+        for mode in ("", "LOCAL", "remote", "local-only"):
+            with self.subTest(mode=mode):
+                self.use_backup_mode(mode)
+                with self.assertRaisesRegex(RuntimeError, "BACKUP_MODE"):
+                    self.instance.deploy(True)
+        self.assertEqual(self.calls, [])
+
+    def test_local_mode_preserves_domain_sha_and_ci_gates(self):
+        self.use_backup_mode("local")
+        self.remove_offsite_configuration()
+        self.instance.config["DOMAIN"] = ""
+        with self.assertRaisesRegex(RuntimeError, "DOMAIN"):
+            self.instance.deploy(True)
+        self.instance.config["DOMAIN"] = "pilot.example.org"
+        self.bad_git_sha = True
+        with self.assertRaisesRegex(RuntimeError, "SHA"):
+            self.instance.deploy(True)
+        self.bad_git_sha = False
+        self.evidence["ci"][0]["conclusion"] = "failure"
+        control.write_json(self.settings / "release-evidence.json", self.evidence)
+        with self.assertRaisesRegex(RuntimeError, "CI"):
+            self.instance.deploy(True)
+        self.assertFalse(any("stop" in args or "up" in args for args in self.calls))
+
+    def test_local_https_failure_does_not_accept_release(self):
+        self.use_backup_mode("local")
+        self.remove_offsite_configuration()
+        with mock.patch.object(self.instance, "ensure_admin"), mock.patch.object(self.instance, "check_database"), \
+             mock.patch.object(self.instance, "probe_https", side_effect=RuntimeError("certificate invalid")):
+            with self.assertRaisesRegex(RuntimeError, "certificate invalid"):
+                self.instance.deploy(True)
+        self.assertFalse((self.settings / "deployed.sha").exists())
+        self.assertFalse((self.settings / "deployment.json").exists())
+
+    def test_local_backup_failure_preserves_active_release_before_update(self):
+        self.use_backup_mode("local")
+        self.active_record("local")
+        self.remove_offsite_configuration()
+        with mock.patch.object(self.instance, "run_backup", side_effect=RuntimeError("local dump failed")):
+            with self.assertRaisesRegex(RuntimeError, "local dump failed"):
+                self.instance.deploy()
+        self.assertFalse(any("stop" in args or "up" in args for args in self.calls))
+        self.assertEqual((self.settings / "deployed.sha").read_text().strip(), PREVIOUS)
+        self.assertFalse((self.settings / "maintenance.json").exists())
+
+    def test_local_accepted_restart_still_checks_configuration_fingerprint(self):
+        self.use_backup_mode("local")
+        self.remove_offsite_configuration()
+        self.accept_current_fixture()
+        with mock.patch.object(self.instance, "check_database") as check:
+            self.instance.validate(accepted_only=True)
+            self.instance.validate(for_start=True)
+        check.assert_called_once()
+        self.use_backup_mode("offsite")
+        with self.assertRaises(RuntimeError):
+            self.instance.validate(accepted_only=True)
+        self.assert_no_app_start()
+
+    def test_status_distinguishes_prepared_configuration_from_accepted_mode(self):
+        self.use_backup_mode("local")
+        empty = self.instance.status()
+        self.assertEqual(empty["configured_backup_mode"], "local")
+        self.assertIsNone(empty["accepted_backup_mode"])
+        self.assertFalse(empty["accepted"])
+        self.accept_current_fixture()
+        accepted = self.instance.status()
+        self.assertEqual(accepted["accepted_backup_mode"], "local")
+        self.assertTrue(accepted["accepted"])
+        self.use_backup_mode("offsite")
+        prepared = self.instance.status()
+        self.assertEqual(prepared["configured_backup_mode"], "offsite")
+        self.assertEqual(prepared["accepted_backup_mode"], "local")
+        self.assertFalse(prepared["accepted"])
+
+    def test_old_accepted_record_defaults_to_offsite(self):
+        self.accept_current_fixture()
+        path = self.settings / "deployment.json"
+        record = control.read_json(path)
+        record["current"].pop("backup_mode")
+        control.write_json(path, record)
+        status = self.instance.status()
+        self.assertEqual(status["configured_backup_mode"], "offsite")
+        self.assertEqual(status["accepted_backup_mode"], "offsite")
+        self.assertTrue(status["accepted"])
+
+    def test_run_backup_uses_source_mode_over_target_backup_env_and_ambient(self):
+        source = self.settings / "active.env"
+        observed = []
+        def capture(args, **kwargs):
+            observed.append(kwargs["env"]["BACKUP_MODE"])
+            self.assertEqual(args[args.index("--env-file") + 1], str(source))
+            return ""
+        for target, selected in (("local", "offsite"), ("offsite", "local")):
+            with self.subTest(target=target, source=selected):
+                self.use_backup_mode(target)
+                self.write_env(source, PREVIOUS, selected)
+                control.atomic_write(self.settings / "backup.env", b"BACKUP_MODE=invalid\n")
+                with mock.patch.dict(os.environ, {"BACKUP_MODE": "invalid"}), mock.patch.object(self.instance, "run", side_effect=capture):
+                    REAL_RUN_BACKUP(self.instance, "backup", release=self.release, env_file=source)
+        self.assertEqual(observed, ["offsite", "local"])
+
+    def assert_update_and_rollback_source_modes(self, active_mode, target_mode):
+        self.use_backup_mode(target_mode)
+        self.active_record(active_mode)
+        observed = []
+        def record(instance, command, **kwargs):
+            if command == "backup":
+                observed.append(control.read_env(kwargs["env_file"]).get("BACKUP_MODE", "offsite"))
+            return ""
+        with mock.patch.object(control.Control, "run_backup", new=record), \
+             mock.patch.object(control.Control, "ensure_admin"), mock.patch.object(control.Control, "check_database"), \
+             mock.patch.object(control.Control, "probe_https"), mock.patch("builtins.print"):
+            self.instance.deploy()
+            self.instance.rollback()
+        self.assertEqual(observed, [active_mode, target_mode])
+        self.assertEqual(control.read_env(self.env_file)["BACKUP_MODE"], active_mode)
+
+    def test_local_to_offsite_update_and_rollback_preserve_source_backup_mode(self):
+        self.assert_update_and_rollback_source_modes("local", "offsite")
+
+    def test_offsite_to_local_update_and_rollback_preserve_source_backup_mode(self):
+        self.assert_update_and_rollback_source_modes("offsite", "local")
 
 
 if __name__ == "__main__":

@@ -36,6 +36,7 @@ class BackupTests(unittest.TestCase):
         (self.release / "scripts/pilot-check.sql").write_text("select 'check',0;\n")
         self.env_file = self.root / "pilot.env"
         self.env_file.write_text("")
+        self.env_file.chmod(0o600)
         self.env = mock.patch.dict(os.environ, {"OWNER_DB_PASSWORD": "a" * 48,
                                   "APP_DB_PASSWORD": "b" * 48, "RELEASE_SHA": "c" * 40}, clear=True)
         self.env.start()
@@ -50,6 +51,46 @@ class BackupTests(unittest.TestCase):
                     "tables": {"users": "1|e4d909c290d0fb1ca068ffaddf22cbd0"}, "checks": {"check": 0}}
         archive.with_suffix(".json").write_text(json.dumps(metadata))
         return archive, metadata
+
+    def manager_with_mode(self, mode):
+        directory = self.root / ("mode-" + str(len(list(self.root.glob("mode-*")))))
+        directory.mkdir(mode=0o700)
+        env_file = directory / "pilot.env"
+        env_file.write_text("" if mode is None else "BACKUP_MODE=" + mode + "\n")
+        env_file.chmod(0o600)
+        manager = backup.Backup(self.release, env_file, directory / "copies")
+        self.addCleanup(manager.lock.close)
+        return manager
+
+    @contextlib.contextmanager
+    def dump_fixture(self, manager, checks=None):
+        observed = []
+        snapshot_id = "00000003-0000001B-1"
+
+        @contextlib.contextmanager
+        def snapshot():
+            observed.append("opened")
+            yield snapshot_id
+            observed.append("committed")
+
+        def dump(args, **kwargs):
+            self.assertIn("--snapshot=" + snapshot_id, args)
+            self.assertEqual(observed, ["opened"])
+            kwargs["stdout"].write(b"unit-test-dump")
+            return b""
+
+        def fingerprints(database=backup.DATABASE, snapshot=None):
+            self.assertEqual(snapshot, snapshot_id)
+            self.assertEqual(observed, ["opened"])
+            return {"users": "0|d41d8cd98f00b204e9800998ecf8427e"}
+
+        with mock.patch.object(manager, "snapshot", snapshot), mock.patch.object(manager, "run", side_effect=dump), \
+             mock.patch.object(manager, "require_schema") as schema, \
+             mock.patch.object(manager, "fingerprints", side_effect=fingerprints), \
+             mock.patch.object(manager, "checks", return_value=checks or {"overfull_dispatches": 0}):
+            yield
+        schema.assert_called_once_with(manager.release_manifest["schema_versions"], snapshot=snapshot_id)
+        self.assertEqual(observed, ["opened", "committed"])
 
     def test_bad_digest_does_not_create_database(self):
         archive, _ = self.pair()
@@ -223,6 +264,84 @@ class BackupTests(unittest.TestCase):
         args = manager.pg("psql", "-XqAt")
         self.assertEqual(args[args.index("--project-name") + 1], "marshrutka-ci-123")
         self.assertNotIn("marshrutka-pilot", args)
+
+    def test_missing_mode_does_not_inherit_ambient_local_permission(self):
+        with mock.patch.dict(os.environ, {"BACKUP_MODE": "local"}):
+            manager = self.manager_with_mode(None)
+            with mock.patch.object(manager, "snapshot") as snapshot:
+                with self.assertRaises(RuntimeError):
+                    manager.backup()
+            snapshot.assert_not_called()
+        self.assertEqual(manager.storage_mode, "offsite")
+        self.assertFalse(list(manager.directory.glob("*.dump")))
+
+    def test_empty_unknown_and_duplicate_modes_are_rejected(self):
+        for mode in ("", "LOCAL", "remote", "local-only", "local\nBACKUP_MODE=offsite"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(RuntimeError, "BACKUP_MODE"):
+                self.manager_with_mode(mode)
+
+    def test_local_backup_is_complete_and_never_claims_offsite(self):
+        with mock.patch.dict(os.environ, {"BACKUP_MODE": "offsite", "RESTIC_REPOSITORY": "invalid"}):
+            manager = self.manager_with_mode("local")
+            with self.dump_fixture(manager), \
+                 mock.patch.object(manager, "offsite_config", side_effect=AssertionError("unexpected offsite validation")), \
+                 mock.patch.object(manager, "restic", side_effect=AssertionError("unexpected Restic operation")), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                archive = manager.backup()
+        metadata = json.loads(archive.with_suffix(".json").read_text())
+        report = json.loads((manager.directory / "last-success.json").read_text())
+        self.assertEqual(archive.read_bytes(), b"unit-test-dump")
+        self.assertEqual(metadata["sha256"], backup.digest(archive))
+        self.assertEqual(metadata["release_manifest"], manager.release_manifest)
+        self.assertEqual(metadata["storage_mode"], "local")
+        self.assertEqual(report["storage_mode"], "local")
+        self.assertIsNone(report["offsite_snapshot"])
+        self.assertIsNone(json.loads(output.getvalue())["offsite_snapshot"])
+        self.assertFalse((manager.env_file.parent / "backup.env").exists())
+        self.assertFalse((manager.env_file.parent / "offsite-verified.json").exists())
+        self.assertFalse(list(manager.directory.glob("*.partial")))
+
+    def test_local_backup_keeps_invariant_failure_as_failure(self):
+        manager = self.manager_with_mode("local")
+        with self.dump_fixture(manager, checks={"overfull_dispatches": 1}), \
+             mock.patch.object(manager, "restic", side_effect=AssertionError("unexpected Restic operation")):
+            with self.assertRaisesRegex(RuntimeError, "инварианты"):
+                manager.backup()
+        self.assertFalse((manager.directory / "last-success.json").exists())
+        self.assertEqual(len(list(manager.directory.glob("*.dump"))), 1)
+
+    def test_local_dump_failure_leaves_no_success_or_partial_archive(self):
+        manager = self.manager_with_mode("local")
+        with mock.patch.object(manager, "snapshot", return_value=contextlib.nullcontext("00000003-0000001B-1")), \
+             mock.patch.object(manager, "require_schema"), \
+             mock.patch.object(manager, "run", side_effect=RuntimeError("local dump failed")):
+            with self.assertRaisesRegex(RuntimeError, "local dump failed"):
+                manager.backup()
+        self.assertFalse((manager.directory / "last-success.json").exists())
+        self.assertFalse(list(manager.directory.glob("*.dump")))
+        self.assertFalse(list(manager.directory.glob("*.partial")))
+
+    def test_offsite_success_still_requires_restic_snapshot(self):
+        snapshot = "d" * 64
+        with self.dump_fixture(self.manager), mock.patch.object(self.manager, "offsite_config"), \
+             mock.patch.object(self.manager, "restic", return_value=json.dumps({"message_type": "summary", "snapshot_id": snapshot}).encode()) as restic, \
+             contextlib.redirect_stdout(io.StringIO()):
+            archive = self.manager.backup()
+        restic.assert_called_once()
+        self.assertEqual(restic.call_args.args[0], "backup")
+        report = json.loads((self.manager.directory / "last-success.json").read_text())
+        self.assertEqual(report["storage_mode"], "offsite")
+        self.assertEqual(report["offsite_snapshot"], snapshot)
+        self.assertEqual(json.loads(archive.with_suffix(".json").read_text())["storage_mode"], "offsite")
+
+    def test_scheduled_backup_uses_accepted_configuration(self):
+        unit = (MODULE.parent / "systemd/marshrutka-plus-backup.service").read_text().splitlines()
+        files = [line.split("=", 1)[1] for line in unit if line.startswith("EnvironmentFile=")]
+        self.assertIn("/etc/marshrutka-plus/active.env", files)
+        self.assertNotIn("/etc/marshrutka-plus/pilot.env", files)
+        self.assertIn("-/etc/marshrutka-plus/backup.env", files)
+        command = next(line for line in unit if line.startswith("ExecStart="))
+        self.assertIn("--env-file /etc/marshrutka-plus/active.env backup", command)
 
 
 if __name__ == "__main__":

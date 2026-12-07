@@ -1,5 +1,5 @@
 [Unit]
-Description=Verified encrypted offsite backup of Marshrutka Plus
+Description=Verified backup of Marshrutka Plus in its accepted storage mode
 Requires=docker.service
 After=docker.service network-online.target
 Wants=network-online.target
@@ -8,9 +8,9 @@ Wants=network-online.target
 Type=oneshot
 User=root
 WorkingDirectory=/opt/marshrutka-plus/current
-EnvironmentFile=/etc/marshrutka-plus/pilot.env
-EnvironmentFile=/etc/marshrutka-plus/backup.env
-ExecStart=/usr/bin/python3 /opt/marshrutka-plus/current/deploy/pilot/backup.py backup
+EnvironmentFile=/etc/marshrutka-plus/active.env
+EnvironmentFile=-/etc/marshrutka-plus/backup.env
+ExecStart=/usr/bin/python3 /opt/marshrutka-plus/current/deploy/pilot/backup.py --env-file /etc/marshrutka-plus/active.env backup
 UMask=0077
 TimeoutStartSec=30min
 NoNewPrivileges=true

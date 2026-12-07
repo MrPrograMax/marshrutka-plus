@@ -27,6 +27,32 @@ SNAPSHOT = re.compile(r"[0-9A-Fa-f]+-[0-9A-Fa-f]+-[0-9]+")
 RESTIC_ID = re.compile(r"[0-9a-f]{8,64}")
 
 
+def backup_mode(value="offsite"):
+    if value not in ("offsite", "local"):
+        raise RuntimeError("BACKUP_MODE должен быть offsite или local; пустое значение недопустимо.")
+    return value
+
+
+def read_backup_mode(path):
+    # pilot.env/active.env is canonical; a later EnvironmentFile or ambient env cannot change the mode.
+    value = "offsite"
+    found = False
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            key, separator, candidate = line.rstrip("\r\n").partition("=")
+            if key != "BACKUP_MODE":
+                continue
+            if found or not separator:
+                raise RuntimeError("BACKUP_MODE должен быть задан одной строкой KEY=value.")
+            found = True
+            if candidate[:1] in ("'", '"'):
+                if len(candidate) < 2 or candidate[-1] != candidate[0]:
+                    raise RuntimeError("Незавершённые кавычки BACKUP_MODE.")
+                candidate = candidate[1:-1]
+            value = candidate
+    return backup_mode(value)
+
+
 def stamp():
     return dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
@@ -92,6 +118,7 @@ class Backup:
             raise RuntimeError("Некорректное имя проекта Compose.")
         self.release = Path(release).resolve(strict=True)
         self.env_file = Path(env_file).resolve(strict=True)
+        self.storage_mode = read_backup_mode(self.env_file)
         self.directory = Path(directory).resolve()
         if self.directory == Path("/") or self.directory == self.release or self.release in self.directory.parents:
             raise RuntimeError("Копии должны находиться вне каталога версии приложения.")
@@ -223,7 +250,8 @@ class Backup:
         print("Зашифрованный независимый repository Restic доступен.")
 
     def backup(self):
-        self.offsite_config()  # Отсутствие storage не выдаётся за успешный локальный бэкап.
+        if self.storage_mode == "offsite":
+            self.offsite_config()  # Отсутствие storage не означает согласие на локальный режим.
         archive = self.directory / (stamp() + "-" + secrets.token_hex(6) + ".dump")
         partial = archive.with_suffix(".dump.partial")
         try:
@@ -237,16 +265,20 @@ class Backup:
                 checks = self.checks(snapshot=snapshot)
             partial.replace(archive)
             metadata = {"format": 2, "created_at": stamp(), "database": DATABASE, "sha256": digest(archive),
+                        "storage_mode": self.storage_mode,
                         "tables": tables, "checks": checks, "release_manifest": self.release_manifest}
             write_json(archive.with_suffix(".json"), metadata)
-            output = self.restic("backup", "--json", "--tag", "marshrutka-plus", str(archive), str(archive.with_suffix(".json")))
-            summaries = [json.loads(line) for line in output.decode().splitlines()]
-            snapshot_id = next((row.get("snapshot_id") for row in summaries if row.get("message_type") == "summary"), None)
-            if not snapshot_id or not RESTIC_ID.fullmatch(snapshot_id):
-                raise RuntimeError("Restic не подтвердил ID сохранённой независимой копии.")
+            snapshot_id = None
+            if self.storage_mode == "offsite":
+                output = self.restic("backup", "--json", "--tag", "marshrutka-plus", str(archive), str(archive.with_suffix(".json")))
+                summaries = [json.loads(line) for line in output.decode().splitlines()]
+                snapshot_id = next((row.get("snapshot_id") for row in summaries if row.get("message_type") == "summary"), None)
+                if not snapshot_id or not RESTIC_ID.fullmatch(snapshot_id):
+                    raise RuntimeError("Restic не подтвердил ID сохранённой независимой копии.")
             if any(checks.values()):
                 raise RuntimeError("Копия сохранена, но бизнес-инварианты требуют сверки; успех не зафиксирован.")
-            report = {"archive": archive.name, "created_at": metadata["created_at"], "offsite_snapshot": snapshot_id,
+            report = {"archive": archive.name, "created_at": metadata["created_at"], "storage_mode": self.storage_mode,
+                      "offsite_snapshot": snapshot_id,
                       "revision": self.release_manifest["revision"]}
             write_json(self.directory / "last-success.json", report)
             print(json.dumps(report, ensure_ascii=False))
