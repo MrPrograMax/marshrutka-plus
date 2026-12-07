@@ -246,7 +246,9 @@ class Control:
 
     def check_database(self):
         expected = release_manifest(self.release, self.revision)["schema_versions"]
-        rows = self.sql("SELECT version_id FROM goose_db_version WHERE is_applied AND version_id>0 ORDER BY version_id;")
+        rows = self.sql("SELECT version_id FROM (SELECT DISTINCT ON(version_id) version_id,is_applied "
+                        "FROM goose_db_version WHERE version_id>0 ORDER BY version_id,id DESC) latest "
+                        "WHERE is_applied ORDER BY version_id;")
         if [int(row) for row in rows.splitlines()] != expected:
             raise RuntimeError("Применённые миграции не соответствуют выбранной версии.")
         role = self.sql("SELECT count(*) FROM pg_roles WHERE rolname='marshrutka_app' AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication;")

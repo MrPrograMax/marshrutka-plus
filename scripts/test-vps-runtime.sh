@@ -76,9 +76,9 @@ test "$revision" = "$test_sha"
 "${compose[@]}" --profile tools run --rm migrate
 "${compose[@]}" --profile tools run --rm adduser -login=ci-admin -role=super '-name=[test] CI administrator'
 
-python3 - "$test_env" "$compose_file" "$test_project" <<'PY'
+PYTHONDONTWRITEBYTECODE=1 python3 - "$test_env" "$compose_file" "$test_project" <<'PY'
 from pathlib import Path
-import os, subprocess, sys
+import importlib.util, os, subprocess, sys
 
 values = dict(line.split("=", 1) for line in Path(sys.argv[1]).read_text().splitlines())
 command = ["docker", "compose", "--project-name", sys.argv[3], "--env-file", sys.argv[1], "-f", sys.argv[2]]
@@ -117,8 +117,26 @@ query("DROP TABLE public.runtime_permission_probe;")
 checks = query(Path("scripts/pilot-check.sql").read_text()).splitlines()
 if len(checks) != 6 or any(line.rsplit("|", 1)[-1] != "0" for line in checks):
     raise SystemExit("Pilot database invariants are not satisfied")
+
+# Goose records history, including repeated down/up events for one version.
+# Only event history changes here; the migrated application schema stays intact.
+version = query("SELECT min(version_id) FROM goose_db_version WHERE version_id>0;")
+if not version.isdigit():
+    raise SystemExit("No applied migration is available for the history regression")
+query(f"INSERT INTO goose_db_version(version_id,is_applied) VALUES ({version},false),({version},true);")
+specification = importlib.util.spec_from_file_location("ci_vps_control", Path("deploy/pilot/control.py"))
+control = importlib.util.module_from_spec(specification)
+specification.loader.exec_module(control)
+controller = control.Control.__new__(control.Control)
+controller.release = Path.cwd()
+controller.config = {"RELEASE_SHA": values["RELEASE_SHA"]}
+controller.sql = query
+checked = controller.check_database()
+if len(checked) != 6 or any(checked.values()):
+    raise SystemExit("Control must accept a canonically applied schema with down/up event history")
 print("Real PostgreSQL initialization, migrations, administrator, runtime grants and denied DDL: passed")
 print("Six pilot database invariants: passed")
+print("Real PostgreSQL canonical Goose down/up history and Control.check_database: passed")
 PY
 
 "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 120 app
