@@ -8,3 +8,6 @@ tmp
 __pycache__
 *.md
 .claude
+.agents
+.serena
+openspec
