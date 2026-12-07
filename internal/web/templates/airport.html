@@ -1,0 +1,39 @@
+{{define "airport"}}
+{{template "layout-head" .}}
+<div class="screen-head airport-heading"><h1>Табло Алыкеля</h1><span class="sub">{{.ViewLabel}}</span><noscript><span class="sub">Время Норильска (UTC+7)</span></noscript></div>
+<div class="airport-tools">
+  <nav class="nav" aria-label="Раздел табло">
+    <a href="/airport?view=arr" class="{{if eq .View "arr"}}on{{end}}">Прилёты</a>
+    <a href="/airport?view=dep" class="{{if eq .View "dep"}}on{{end}}">Вылеты</a>
+    <a href="/airport?view=all" class="{{if eq .View "all"}}on{{end}}">Все рейсы</a>
+  </nav>
+  <div class="airport-clock" data-airport-clock hidden aria-live="off">
+    <time aria-label="Текущее время в Норильске"></time>
+    <div class="airport-clock-meta"><span class="airport-clock-label">Норильск · UTC+7</span><span class="airport-clock-date"></span></div>
+  </div>
+</div>
+<section id="airport-board" {{if .Enabled}}hx-get="/airport?view={{.View}}" hx-trigger="every 30s" hx-select="#airport-board" hx-swap="outerHTML"{{end}}>
+  {{if not .Enabled}}
+  <div class="card empty">Обновление табло пока не включено.</div>
+  {{else}}
+    {{if .Failed}}<p class="err" role="status">Не удалось обновить табло аэропорта. {{if .UpdatedAt}}Ниже последние полученные данные; они могут устареть.{{else}}Данные пока недоступны.{{end}} Повторим запрос автоматически.</p>{{end}}
+    {{if .UpdatedAt}}<p class="note">Получено: {{.UpdatedAt}} · обновление каждые 2 минуты.</p>{{else}}{{if not .Failed}}<p role="status">Загружаем табло аэропорта…</p>{{end}}{{end}}
+    <div class="card">
+      {{if .Arrivals}}
+      <div class="twrap"><table>
+        <thead><tr><th>Рейс</th><th>{{.AirportLabel}}</th><th>План</th><th>Ожидается</th><th>Статус</th></tr></thead>
+        <tbody>{{range .Arrivals}}<tr>
+          <td class="flt">{{.Airline}} {{.Number}}</td>
+          <td>{{.Origin}}</td>
+          <td class="num">{{boardTime .Scheduled}}</td>
+          <td class="num">{{if .Estimated}}{{boardTime .Estimated}}{{else}}—{{end}}</td>
+          <td><span class="badge {{flCls .Status}}">{{if .SourceStatus}}{{.SourceStatus}}{{else}}{{if eq .Status "scheduled"}}ожидается{{else}}{{flRu .Status}}{{end}}{{end}}</span></td>
+        </tr>{{end}}</tbody>
+      </table></div>
+      {{else}}{{if .UpdatedAt}}<div class="empty">В этом разделе табло аэропорта сейчас нет рейсов.</div>{{end}}{{end}}
+    </div>
+  {{end}}
+</section>
+<p class="note">Источник — онлайн-табло аэропорта Норильск. Рейсы с принятыми заявками отображаются на <a href="/">доске диспетчера</a>.</p>
+{{template "layout-foot" .}}
+{{end}}

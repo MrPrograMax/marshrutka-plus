@@ -1,53 +1,57 @@
 {{define "users"}}
 {{template "layout-head" .}}
-<div class="screen-head"><h1>Сотрудники</h1><span class="sub">учётные записи и доступ</span></div>
+<div class="screen-head"><h1>Сотрудники</h1><span class="sub">учётные записи и доступ</span>{{template "help" (help "users-access" "Доступ сотрудников" "Супер создаёт любые роли, менеджер — операторов и водителей. После отключения или смены пароля нужно войти заново. Пароль нужно передать сотруднику лично.")}}</div>
 {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
 <div class="card">
-  <div class="card-h"><h2>Учётки</h2><span class="dim num">{{len .Users}}</span></div>
+  <div class="card-h"><h2>Учётные записи</h2><span class="dim num">{{len .Users}}</span></div>
   <div class="twrap">
-    <table>
-      <thead><tr><th>Логин</th><th>Имя</th><th>Роль</th><th>Статус</th><th></th></tr></thead>
+    <table class="users-table">
+      <thead><tr><th>Логин</th><th>ФИО</th><th>Роль</th><th>Статус</th><th>Пароль</th><th>Доступ</th></tr></thead>
       <tbody>
       {{range .Users}}
         <tr>
-          <td class="flt">{{.U.Login}}{{if .IsSelf}} <span class="dim">(вы)</span>{{end}}</td>
+          <td class="flt">{{if .CanResetPw}}<a href="/users/{{.U.ID}}/history" title="История учётной записи">{{.U.Login}}</a>{{else}}{{.U.Login}}{{end}}{{if .IsSelf}} <span class="dim">(вы)</span>{{end}}</td>
           <td>{{if .U.Name}}{{.U.Name}}{{else}}<span class="dim">—</span>{{end}}</td>
           <td>{{roleRu .U.Role}}</td>
           <td>{{if .U.Active}}<span class="badge b-good">активен</span>{{else}}<span class="badge">отключён</span>{{end}}</td>
-          <td class="r">
-            <div class="actions">
-              {{if .CanResetPw}}
-              <form method="post" action="/users/{{.U.ID}}/password" class="assign">
-                <input type="password" name="password" class="mini-input" placeholder="новый пароль" minlength="6" required>
-                <button class="btn sm ghost" type="submit">Сбросить</button>
+          <td class="password-cell">
+            {{if .CanResetPw}}
+            <details class="password-editor">
+              <summary class="btn sm ghost">Сменить пароль</summary>
+              <form method="post" action="/users/{{.U.ID}}/password">
+ <input type="hidden" name="version" value="{{.U.UpdatedAt.Format "2006-01-02T15:04:05.999999999Z07:00"}}">
+                <div class="field"><label for="password-{{.U.ID}}">Новый пароль</label><input id="password-{{.U.ID}}" type="password" name="password" autocomplete="new-password" placeholder="От 8 символов" minlength="8" required></div>
+                <button class="btn sm" type="submit">Сохранить пароль</button>
               </form>
-              {{end}}
-              {{if .CanToggle}}
-              <form method="post" action="/users/{{.U.ID}}/active">
-                <input type="hidden" name="active" value="{{if .U.Active}}false{{else}}true{{end}}">
-                <button class="btn sm ghost" type="submit">{{if .U.Active}}Отключить{{else}}Включить{{end}}</button>
-              </form>
-              {{end}}
-            </div>
+            </details>
+            {{else}}<span class="dim">Недоступно</span>{{end}}
+          </td>
+          <td class="access-cell">
+            {{if .CanToggle}}
+            <form method="post" action="/users/{{.U.ID}}/active">
+ <input type="hidden" name="version" value="{{.U.UpdatedAt.Format "2006-01-02T15:04:05.999999999Z07:00"}}">
+              <input type="hidden" name="active" value="{{if .U.Active}}false{{else}}true{{end}}">
+              <button class="btn sm ghost" type="submit">{{if .U.Active}}Отключить{{else}}Включить{{end}}</button>
+            </form>
+            {{else}}<span class="dim">{{if .IsSelf}}Ваш аккаунт{{else}}Недоступно{{end}}</span>{{end}}
           </td>
         </tr>
       {{end}}
       </tbody>
     </table>
   </div>
-
-  {{if .AssignableRoles}}
-  <form method="post" action="/users" class="add-form">
-    <div class="field" style="margin:0"><label>Логин</label><input name="login" required></div>
-    <div class="field" style="margin:0"><label>Имя</label><input name="name" placeholder="Иванов И."></div>
-    <div class="field" style="margin:0"><label>Роль</label>
-      <select name="role" required>{{range .AssignableRoles}}<option value="{{.Value}}">{{.Label}}</option>{{end}}</select>
-    </div>
-    <div class="field" style="margin:0"><label>Пароль</label><input type="password" name="password" minlength="6" required></div>
-    <button class="btn" type="submit">Завести</button>
-  </form>
-  {{end}}
 </div>
-<p class="note">Супер заводит любые роли, менеджер — операторов и водителей. Саморегистрации нет; пароль выдаётся сотруднику.</p>
+{{if .AssignableRoles}}
+<div class="card" style="margin-top:16px">
+  <div class="card-h"><h2>Новый сотрудник</h2></div>
+  <form method="post" action="/users" class="employee-create">
+    <div class="field"><label for="user-login">Логин</label><input id="user-login" name="login" autocomplete="off" required></div>
+    <div class="field"><label for="user-name">ФИО</label><input id="user-name" name="name" placeholder="Иванов Иван Иванович"></div>
+    <div class="field"><label for="user-role">Роль</label><select id="user-role" name="role" required>{{range .AssignableRoles}}<option value="{{.Value}}"{{if eq .Value "operator"}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
+    <div class="field"><label for="user-password">Пароль</label><input id="user-password" type="password" name="password" autocomplete="new-password" placeholder="От 8 символов" minlength="8" required></div>
+    <button class="btn" type="submit">Создать сотрудника</button>
+  </form>
+</div>
+{{end}}
 {{template "layout-foot" .}}
 {{end}}

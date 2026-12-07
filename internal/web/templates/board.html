@@ -1,17 +1,32 @@
 {{define "board"}}
 {{template "layout-head" .}}
-<div class="screen-head"><h1>Доска прилётов</h1><span class="sub">{{.Date}}</span></div>
+<div class="screen-head board-heading">
+ <div class="board-heading-main"><h1>{{if .Direction.ToAirport}}Поездки в аэропорт{{else}}Поездки из аэропорта{{end}}</h1><span class="sub">{{.Date}}</span></div>
+ <a class="btn" href="/bookings/new?direction={{.Direction}}">Принять заявку</a>
+</div>
+<div class="board-tools">
+ <nav class="nav" aria-label="Направление поездок"><a href="/?date={{.DateISO}}&direction=arrival" class="{{if not .Direction.ToAirport}}on{{end}}" {{if not .Direction.ToAirport}}aria-current="page"{{end}}>Из аэропорта</a><a href="/?date={{.DateISO}}&direction=departure" class="{{if .Direction.ToAirport}}on{{end}}" {{if .Direction.ToAirport}}aria-current="page"{{end}}>В аэропорт</a></nav>
+ <form method="get" class="board-date" aria-label="День поездок">
+  <input type="hidden" name="direction" value="{{.Direction}}">
+  <a class="board-day-link {{if eq .DateISO .TodayISO}}on{{end}}" href="/?date={{.TodayISO}}&direction={{.Direction}}" {{if eq .DateISO .TodayISO}}aria-current="date"{{end}}>Сегодня</a>
+  <a class="board-day-link {{if eq .DateISO .TomorrowISO}}on{{end}}" href="/?date={{.TomorrowISO}}&direction={{.Direction}}" {{if eq .DateISO .TomorrowISO}}aria-current="date"{{end}}>Завтра</a>
+  <div class="board-calendar {{if and (ne .DateISO .TodayISO) (ne .DateISO .TomorrowISO)}}on{{end}}">
+   <input type="date" id="board-date" name="date" value="{{.DateISO}}" aria-label="Дата поездок" title="Выбрать другую дату" data-board-date required>
+  </div>
+  <noscript><button class="btn sm ghost" type="submit">Перейти</button></noscript>
+ </form>
+</div>
 <div class="card">
   {{if .Flights}}
   <div class="twrap"><table>
-    <thead><tr><th>Рейс</th><th>План</th><th>ETA</th><th>Факт</th><th>Статус</th><th class="r">Заявки</th></tr></thead>
+    <thead><tr><th>Рейс</th><th>{{if .Direction.ToAirport}}Вылет{{else}}Прилёт{{end}}</th>{{if not .Direction.ToAirport}}<th>ETA</th><th>Факт</th>{{end}}<th>Статус</th><th class="r">Заявки</th></tr></thead>
     <tbody>
     {{range .Flights}}
       <tr>
         <td class="flt"><a href="/flights/{{.F.ID}}">{{.F.Airline}} {{.F.Number}}</a></td>
         <td class="num dim">{{hm .F.ScheduledAt}}</td>
-        <td class="num">{{hmp .F.EstimatedAt}}</td>
-        <td class="num">{{hmp .F.ArrivedAt}}</td>
+        {{if not $.Direction.ToAirport}}<td class="num">{{hmp .F.EstimatedAt}}</td>
+        <td class="num">{{hmp .F.ArrivedAt}}</td>{{end}}
         <td><span class="badge {{flCls .F.Status}}">{{flRu .F.Status}}</span></td>
         <td class="r num">{{.Bookings}}</td>
       </tr>
@@ -19,7 +34,7 @@
     </tbody>
   </table></div>
   {{else}}
-  <div class="empty">На эту дату рейсов нет. <a href="/bookings/new">Принять заявку</a> — рейс заведётся автоматически.</div>
+  <div class="empty">На эту дату пока нет рейсов с заявками.<br><a href="/airport">Посмотреть табло Алыкеля</a> или <a href="/bookings/new?direction={{.Direction}}">принять заявку</a> — рейс заведётся автоматически.</div>
   {{end}}
 </div>
 {{template "layout-foot" .}}

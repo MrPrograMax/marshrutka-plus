@@ -2,52 +2,61 @@
 {{template "layout-head" .}}
 <div class="screen-head">
   <h1>{{.F.Airline}} {{.F.Number}}</h1>
-  <span class="sub">{{flDate .F.FlightDate}}</span>
+  <span class="sub">{{flDate .F.FlightDate}} · {{directionRu .F.Direction}}</span>
   <span class="badge {{flCls .F.Status}}">{{flRu .F.Status}}</span>
 </div>
-<p style="margin-top:0"><a href="/">← к доске</a></p>
+<p style="margin-top:0"><a href="/?date={{.F.FlightDate.Format "2006-01-02"}}&direction={{.F.Direction}}">← к доске</a> · <a href="/flights/{{.F.ID}}/history">История изменений</a></p>
 
+<section id="flight-workspace" hx-get="/flights/{{.F.ID}}" hx-trigger="every 15s [flightCanRefresh()]" hx-target="this" hx-select="#flight-workspace" hx-swap="outerHTML">
+{{if and .Message (not .FocusID)}}<p class="booking-feedback" role="status">{{.Message}}</p>{{end}}
+{{if and .Error (not .FocusID)}}<p class="err" role="alert">{{.Error}}</p>{{end}}
 <div class="card">
   <div class="times">
-    <div><div class="t-l">План прилёта</div><div class="t-v num">{{hm .F.ScheduledAt}}</div></div>
-    <div><div class="t-l">ETA (табло)</div><div class="t-v num">{{hmp .F.EstimatedAt}}</div></div>
-    <div><div class="t-l">Факт посадки</div><div class="t-v num">{{hmp .F.ArrivedAt}}</div></div>
+    <div><div class="t-l">{{if .F.Direction.ToAirport}}План вылета{{else}}План прилёта{{end}}</div><div class="t-v num">{{hm .F.ScheduledAt}}</div><a href="/flights/{{.F.ID}}/schedule" class="note">Изменить расписание</a></div>
+    {{if not .F.Direction.ToAirport}}<div><div class="t-l">ETA (табло)</div><div class="t-v num">{{hmp .F.EstimatedAt}}</div></div>
+    <div><div class="t-l">Факт посадки</div><div class="t-v num">{{hmp .F.ArrivedAt}}</div></div>{{else}}<div class="note">Время забора и запас до вылета назначает оператор.</div>{{end}}
   </div>
 </div>
 
 <div class="card" style="margin-top:16px">
-  <div class="card-h"><h2>Подачи</h2><span class="dim num">{{len .Dispatches}}</span></div>
+  <div class="card-h"><h2>Машины на рейсе</h2>{{template "help" (help "dispatches" "Подачи машин" "Назначьте машину и водителя. Когда машина готова к посадке пассажиров, нажмите «Машина прибыла», после поездки — «Завершить подачу». После отмены подачи активные заявки возвращаются в очередь без машины; прошлое назначение сохраняется в истории. Места занимают новые, подтверждённые и выполненные заявки; неявки и отказы освобождают места. Переполнение запрещено.")}}<span class="dim num">{{len .Dispatches}}</span></div>
   {{if .Dispatches}}
   <div class="twrap">
     <table>
-      <thead><tr><th>Машина</th><th>Водитель</th><th class="r">Заполнено</th><th>Статус</th><th></th></tr></thead>
+      <thead><tr><th>Машина</th><th>Водитель</th><th class="r">Заполнено</th><th>Занятость · UTC+7</th><th>Статус</th><th class="dispatch-actions-heading">Действия</th></tr></thead>
       <tbody>
       {{range .Dispatches}}
-        {{$dispID := .D.ID}}
+        {{$dispID := .D.ID}}{{$version := .D.UpdatedAt}}
         <tr>
           <td class="flt">{{.Vehicle.Plate}}{{if .Vehicle.Name}} <span class="dim">{{.Vehicle.Name}}</span>{{end}}</td>
           <td>{{if .Driver.Name}}{{.Driver.Name}}{{else}}<span class="dim">—</span>{{end}}</td>
-          <td class="r num">{{.Assigned}} / {{.Vehicle.Capacity}}{{if gt .Assigned .Vehicle.Capacity}} <span class="badge b-crit">перебор</span>{{end}}</td>
+          <td class="r num">{{.Assigned}} / {{.D.Capacity}}{{if gt .Assigned .D.Capacity}} <span class="badge b-crit">перебор</span>{{end}}</td>
+          <td class="num">{{if .D.StartsAt}}{{dt .D.StartsAt}}<br>{{dt .D.EndsAt}}{{else if .D.Status.NextStatuses}}До завершения поездки{{else}}—{{end}}</td>
           <td><span class="badge {{dispCls .D.Status}}">{{dispRu .D.Status}}</span></td>
-          <td class="r">
+          <td><div class="dispatch-actions">
+            <a class="btn sm ghost" href="/dispatches/{{.D.ID}}" aria-label="Маршрут машины {{.Vehicle.Plate}}" title="Открыть маршрут">{{template "dispatch-action-icon" "route"}}<span>Маршрут</span></a>
+            {{if .D.Status.NextStatuses}}<a class="btn sm ghost" href="/dispatches/{{.D.ID}}/edit" aria-label="Редактировать поездку {{.Vehicle.Plate}}" title="Изменить машину, водителя или время">{{template "fleet-icon" "edit"}}<span>Изменить</span></a>{{end}}
             {{range .D.Status.NextStatuses}}
-            <form method="post" action="/dispatches/{{$dispID}}/status" style="display:inline">
+            <form method="post" action="/dispatches/{{$dispID}}/status">
+              <input type="hidden" name="version" value="{{$version.Format "2006-01-02T15:04:05.999999999Z07:00"}}">
               <input type="hidden" name="status" value="{{.}}">
-              <button class="btn sm ghost" type="submit">→ {{dispRu .}}</button>
+              <button class="btn sm {{if eq . "completed"}}action-complete{{else if eq . "cancelled"}}action-negative{{else}}action-arrive{{end}}" type="submit" aria-label="{{dispAction .}}" title="{{dispAction .}}">{{if eq . "completed"}}{{template "booking-action-icon" .}}{{else}}{{template "dispatch-action-icon" .}}{{end}}<span>{{if eq . "dispatched"}}Прибыла{{else if eq . "completed"}}Завершить{{else if eq . "cancelled"}}Отменить{{else}}{{dispAction .}}{{end}}</span></button>
             </form>
             {{end}}
-          </td>
+          </div></td>
         </tr>
       {{end}}
       </tbody>
     </table>
   </div>
   {{else}}
-    <div class="empty">Машины ещё не поданы.</div>
+    <div class="empty">Машины ещё не назначены.</div>
   {{end}}
 
   {{if and .AvailVehicles .Drivers}}
+  <details class="manual-planning"><summary>Назначить машину вручную</summary>
   <form method="post" action="/flights/{{.F.ID}}/dispatches" class="dispatch-form">
+    <input type="hidden" name="command_key" value="{{commandKey}}">
     <div class="field" style="margin:0">
       <label>Машина</label>
       <select name="vehicle_id" required>
@@ -60,8 +69,13 @@
         {{range .Drivers}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
       </select>
     </div>
-    <button class="btn" type="submit">Подать машину</button>
+    <details class="trip-window" {{if or .WindowStart .WindowEnd}}open{{end}}><summary>Планирование по времени (необязательно)</summary>
+      <div class="row2"><div class="field"><label for="manual-start">Машина нужна с (UTC+7)</label><input type="datetime-local" id="manual-start" name="starts_at" value="{{.WindowStart}}"></div>
+      <div class="field"><label for="manual-end">Освободится к (UTC+7)</label><input type="datetime-local" id="manual-end" name="ends_at" value="{{.WindowEnd}}"></div></div>
+    </details>
+    <button class="btn" type="submit">Назначить машину</button>
   </form>
+  </details>
   {{else}}
     <div class="note" style="padding:12px 16px;border-top:1px solid var(--border)">
       {{if not .Drivers}}Нет активных водителей — добавьте в разделе <a href="/fleet">«Парк»</a>.
@@ -71,15 +85,34 @@
 </div>
 
 <div class="card" style="margin-top:16px">
-  <div class="card-h"><h2>Пассажиры</h2><span class="dim">развозка: Кайеркан → Центр → Талнах</span></div>
+ <div class="card-h"><h2>Автоподбор машин</h2>{{template "help" (help "allocation" "Как работает автоподбор" "Подбирает машины для заявок без назначения: сначала меньше машин, затем меньше пустых мест. Учитывает свободные места в запланированных поездках этого рейса. В аэропорт можно объединять районы: приоритет — Талнах, затем Норильск, затем Кайеркан. Из аэропорта районы распределяются отдельно. Группы из одной заявки не разделяются, разные авиарейсы не объединяются, текущие назначения сохраняются. Машина и водитель с другой открытой поездкой недоступны до её завершения или отмены. Поданные машины автоматически не дополняются. Для новых поездок используются активные машины с водителем для автоподбора из парка.")}}</div>
+ <form method="post" action="/flights/{{.F.ID}}/allocate" class="planning-form" hx-post="/flights/{{.F.ID}}/allocate" hx-target="#flight-workspace" hx-select="#flight-workspace" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <input type="hidden" name="command_key" value="{{commandKey}}">
+  <span class="note">Приоритет: меньше машин, затем меньше пустых мест.</span>
+  <button class="btn" type="submit">Распределить автоматически</button>
+ </form>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="card-h"><h2>Пассажиры</h2>{{template "help" (help "passengers" "Распределение пассажиров" "Выберите машину, на которой поедут пассажиры этой заявки, и сохраните назначение. Выбор машины не меняет статус заявки. Для поездок в аэропорт укажите адрес забора и время в заявке. Маршрут каждой машины доступен выше.")}}</div>
   {{if .Regions}}
     {{range .Regions}}
       <div class="region-h">{{.Name}}</div>
-      {{range .Items}}{{template "booking-row" (row . $.Options (index $.Notes .ID))}}{{end}}
+      {{range .Items}}{{template "booking-row" ($.Row .)}}{{end}}
     {{end}}
   {{else}}
     <div class="empty">Заявок на рейс пока нет.<br><a href="/bookings/new">Принять заявку</a></div>
   {{end}}
 </div>
+</section>
 {{template "layout-foot" .}}
+{{end}}
+
+{{define "dispatch-action-icon"}}
+<svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+{{if eq . "route"}}<circle cx="5" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 5h9a4 4 0 0 1 0 8H8a3 3 0 0 0 0 6h9"/>
+{{else if eq . "dispatched"}}<path d="m5 10 2-6h10l2 6M5 17v3m14-3v3"/><rect x="3" y="10" width="18" height="7" rx="2"/><path d="M7 14h1m8 0h1"/>
+{{else if eq . "cancelled"}}<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>
+{{end}}
+</svg>
 {{end}}

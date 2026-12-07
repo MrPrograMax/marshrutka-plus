@@ -1,0 +1,4 @@
+# Local Serena state; share only the project configuration.
+/*
+!/.gitignore
+!/project.yml

@@ -110,7 +110,11 @@ func setup(t *testing.T, db *sql.DB, arrived time.Time) *harness {
 		t.Fatalf("booking: %v", err)
 	}
 	h.bookingID = bid
-	if err := h.bookings.Assign(ctx, bid, &did); err != nil {
+	booking, err := h.bookings.Get(ctx, bid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.bookings.Assign(ctx, bid, &did, booking.UpdatedAt); err != nil {
 		t.Fatalf("assign: %v", err)
 	}
 	return h
@@ -162,6 +166,88 @@ func TestScheduleTimingAndDeliver(t *testing.T) {
 	list, _ := h.notes.ListByFlight(ctx, h.flightID)
 	if len(list) != 1 || list[0].Status != models.NotifyDelivered || list[0].DeliveredAt == nil {
 		t.Fatalf("уведомление должно быть доставлено: %+v", list)
+	}
+}
+
+func TestDepartureDoesNotScheduleArrivalNotifications(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 10, 30, 8, 0, 0, 0, time.UTC)
+	h := setup(t, db, now)
+	if _, err := db.Exec(`UPDATE flights SET direction='departure' WHERE id=$1`, h.flightID); err != nil {
+		t.Fatal(err)
+	}
+	svc := h.service(nil, DefaultConfig(), &now)
+	n, err := svc.ScheduleForDispatch(ctx, h.dispatchID)
+	if err != nil || n != 0 {
+		t.Fatalf("arrival notification for departure: n=%d err=%v", n, err)
+	}
+}
+
+func TestWaitForLandingIncludingManualRetry(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 7, 21, 8, 0, 0, 0, time.UTC)
+	h := setup(t, db, now)
+	if err := h.flights.UpdateStatus(ctx, h.flightID, models.FlightScheduled, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultConfig()
+	robo := &fixedSender{result: Delivered}
+	svc := h.service(map[models.NotificationChannel]Sender{models.NotifyRobocall: robo}, cfg, &now)
+	if _, err := svc.ScheduleForDispatch(ctx, h.dispatchID); err != nil {
+		t.Fatal(err)
+	}
+	id := mustFirstID(t, h)
+	if _, err := svc.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	n, err := h.notes.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if robo.calls != 0 || n.Status != models.NotifyPending || n.Attempts != 0 || !n.ScheduledAt.After(now) {
+		t.Fatalf("без посадки нужно отложить, не отправлять: calls=%d note=%+v", robo.calls, n)
+	}
+
+	// Оператор не может обойти ожидание повторной отправкой.
+	if err := svc.Retry(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if robo.calls != 0 {
+		t.Fatal("ручной повтор обошёл ожидание посадки")
+	}
+
+	now = now.Add(cfg.RetryInterval)
+	arrived := now
+	if err := h.flights.UpdateStatus(ctx, h.flightID, models.FlightLanded, nil, &arrived); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if robo.calls != 0 {
+		t.Fatal("отправка до истечения буфера")
+	}
+	if err := svc.Retry(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if robo.calls != 0 {
+		t.Fatal("ручной повтор обошёл буфер")
+	}
+	now = arrived.Add(cfg.Buffer)
+	if _, err := svc.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	n, err = h.notes.Get(ctx, id)
+	if err != nil || robo.calls != 1 || n.Status != models.NotifyDelivered {
+		t.Fatalf("после посадки и буфера ждём доставку: calls=%d note=%+v err=%v", robo.calls, n, err)
 	}
 }
 

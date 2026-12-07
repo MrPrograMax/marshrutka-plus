@@ -1,0 +1,9 @@
+{{define "command-expired"}}
+{{template "layout-head" .}}
+<div class="card" style="padding:20px">
+  <h1>Обновите страницу</h1>
+  <p role="alert">Эта форма устарела. Действие не выполнено. Вернитесь на доску или в парк, проверьте данные и повторите действие.</p>
+  <a class="btn" href="/">На доску</a>{{if .CanFleet}} <a class="btn ghost" href="/fleet">В парк</a>{{end}}
+</div>
+{{template "layout-foot" .}}
+{{end}}

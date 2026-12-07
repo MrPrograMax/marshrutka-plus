@@ -1,72 +1,96 @@
 {{define "fleet"}}
 {{template "layout-head" .}}
 <div class="screen-head"><h1>Парк</h1><span class="sub">машины и водители</span></div>
-{{if .Error}}<div class="err">{{.Error}}</div>{{end}}
-
-<div class="grid2">
-  <div class="card">
-    <div class="card-h"><h2>Машины</h2><span class="dim num">{{len .Vehicles}}</span></div>
-    <div class="twrap">
-      <table>
-        <thead><tr><th>Гос-номер</th><th>Марка</th><th class="r">Мест</th><th>Статус</th><th></th></tr></thead>
+<div class="fleet-toolbar">
+<nav class="nav fleet-tabs" aria-label="Раздел парка">
+  <a href="/fleet?view=vehicles{{if .Archived}}&amp;archive=1{{end}}" class="{{if eq .View "vehicles"}}on{{end}}" {{if eq .View "vehicles"}}aria-current="page"{{end}}>Машины</a>
+  <a href="/fleet?view=drivers{{if .Archived}}&amp;archive=1{{end}}" class="{{if eq .View "drivers"}}on{{end}}" {{if eq .View "drivers"}}aria-current="page"{{end}}>Водители</a>
+</nav>
+  <a class="btn ghost archive-toggle" href="/fleet?view={{.View}}{{if not .Archived}}&amp;archive=1{{end}}" aria-label="{{if .Archived}}Вернуться к активным{{else}}Открыть архив{{end}}" title="{{if .Archived}}Вернуться к активным{{else}}Открыть архив{{end}}">{{if .Archived}}{{template "fleet-icon" "back"}}<span>К активным</span>{{else}}{{template "fleet-icon" "archive"}}<span class="num">{{.ArchiveCount}}</span>{{end}}</a>
+</div>
+{{if .Archived}}<div class="screen-head"><h2 class="archive-heading">Архив {{if eq .View "drivers"}}водителей{{else}}машин{{end}}</h2></div>{{end}}
+{{if .Error}}<div class="err" role="alert">{{.Error}}</div>{{end}}
+<div class="card fleet-card">
+  <form method="get" action="/fleet" class="fleet-search"
+        hx-get="/fleet" hx-trigger="submit, input changed delay:250ms from:input[type='search']"
+        hx-target="#fleet-results" hx-select="#fleet-results" hx-swap="outerHTML" hx-replace-url="true" hx-sync="this:replace">
+    <input type="hidden" name="view" value="{{.View}}"><input type="hidden" name="archive" value="{{if .Archived}}1{{else}}0{{end}}">
+    <div class="field"><label for="fleet-search">{{if eq .View "drivers"}}Поиск по ФИО или телефону{{else}}Поиск по госномеру или марке{{end}}</label><input id="fleet-search" type="search" name="q" value="{{.Query}}" placeholder="{{if eq .View "drivers"}}ФИО или телефон{{else}}Госномер или марка{{end}}" autocomplete="off"></div>
+    <button class="btn ghost" type="submit">Найти</button>
+  </form>
+  <section id="fleet-results">
+    <div class="fleet-count" role="status">{{if .Query}}Найдено: {{if eq .View "drivers"}}{{len .Drivers}}{{else}}{{len .Vehicles}}{{end}} из {{.Total}}{{else}}Всего: {{.Total}}{{end}}</div>
+    <div class="fleet-scroll" role="region" aria-label="{{if eq .View "drivers"}}Список водителей{{else}}Список машин{{end}}" tabindex="0">
+      {{if eq .View "drivers"}}
+      <table class="fleet-table">
+        <thead><tr><th>ФИО</th><th>Телефон</th><th>Статус</th><th class="r">Действия</th></tr></thead>
         <tbody>
-        {{range .Vehicles}}
-          <tr>
-            <td class="flt">{{.Plate}}</td>
-            <td>{{if .Name}}{{.Name}}{{else}}<span class="dim">—</span>{{end}}</td>
-            <td class="r num">{{.Capacity}}</td>
-            <td>{{if .Active}}<span class="badge b-good">активна</span>{{else}}<span class="badge">не в парке</span>{{end}}</td>
-            <td class="r">
-              <form method="post" action="/vehicles/{{.ID}}/active" style="display:inline">
-                <input type="hidden" name="active" value="{{if .Active}}false{{else}}true{{end}}">
-                <button class="btn sm ghost" type="submit">{{if .Active}}Убрать{{else}}Вернуть{{end}}</button>
-              </form>
-            </td>
-          </tr>
-        {{else}}
-          <tr><td colspan="5" class="dim" style="padding:16px">Машин пока нет.</td></tr>
-        {{end}}
+          {{range .Drivers}}<tr>
+            <td class="flt">{{.Name}}</td><td class="num fleet-phone">{{.Phone}}</td>
+            <td>{{if .Active}}<span class="badge b-good">активен</span>{{else}}<span class="badge">в архиве</span>{{end}}</td>
+            <td class="r"><div class="fleet-row-actions">
+              <a class="btn sm ghost icon-btn" href="/drivers/{{.ID}}/edit?archive={{if $.Archived}}1{{else}}0{{end}}&amp;q={{$.Query}}" aria-label="Редактировать водителя" title="Редактировать водителя">{{template "fleet-icon" "edit"}}</a>
+              <form method="post" action="/drivers/{{.ID}}/active">
+              <input type="hidden" name="view" value="drivers"><input type="hidden" name="q" value="{{$.Query}}"><input type="hidden" name="archive" value="{{if $.Archived}}1{{else}}0{{end}}">
+              <input type="hidden" name="version" value="{{.UpdatedAt.Format "2006-01-02T15:04:05.999999999Z07:00"}}"><input type="hidden" name="active" value="{{if .Active}}false{{else}}true{{end}}">
+              <button class="btn sm ghost icon-btn" type="submit" aria-label="{{if .Active}}В архив{{else}}Вернуть в парк{{end}}" title="{{if .Active}}В архив{{else}}Вернуть в парк{{end}}">{{if .Active}}{{template "fleet-icon" "archive"}}{{else}}{{template "fleet-icon" "restore"}}{{end}}</button>
+            </form></div></td>
+          </tr>{{else}}<tr><td colspan="4" class="empty">{{if .Query}}Водители не найдены. Измените запрос.{{else}}{{if .Archived}}Архив водителей пуст.{{else}}Водителей пока нет. Добавьте первого ниже.{{end}}{{end}}</td></tr>{{end}}
         </tbody>
       </table>
-    </div>
-    <form method="post" action="/vehicles" class="add-form">
-      <div class="field" style="margin:0"><label>Гос-номер</label><input name="plate" placeholder="Х123ХХ24" required></div>
-      <div class="field" style="margin:0"><label>Марка</label><input name="name" placeholder="Ford Transit"></div>
-      <div class="field" style="margin:0;max-width:90px"><label>Мест</label><input type="number" name="capacity" min="1" value="8" required></div>
-      <button class="btn" type="submit">Добавить</button>
-    </form>
-  </div>
-
-  <div class="card">
-    <div class="card-h"><h2>Водители</h2><span class="dim num">{{len .Drivers}}</span></div>
-    <div class="twrap">
-      <table>
-        <thead><tr><th>Имя</th><th>Телефон</th><th>Статус</th><th></th></tr></thead>
+      {{else}}
+      <table class="fleet-table">
+        <thead><tr><th>Госномер</th><th>Марка</th><th class="r">Мест</th><th>Статус</th><th class="r">Действия</th></tr></thead>
         <tbody>
-        {{range .Drivers}}
-          <tr>
-            <td class="flt">{{.Name}}</td>
-            <td class="num">{{.Phone}}</td>
-            <td>{{if .Active}}<span class="badge b-good">активен</span>{{else}}<span class="badge">не в парке</span>{{end}}</td>
-            <td class="r">
-              <form method="post" action="/drivers/{{.ID}}/active" style="display:inline">
-                <input type="hidden" name="active" value="{{if .Active}}false{{else}}true{{end}}">
-                <button class="btn sm ghost" type="submit">{{if .Active}}Убрать{{else}}Вернуть{{end}}</button>
-              </form>
-            </td>
-          </tr>
-        {{else}}
-          <tr><td colspan="4" class="dim" style="padding:16px">Водителей пока нет.</td></tr>
-        {{end}}
+          {{range .Vehicles}}<tr>
+            <td class="flt fleet-plate">{{.Plate}}</td><td>{{if .Name}}{{.Name}}{{else}}<span class="dim">—</span>{{end}}</td><td class="r num">{{.Capacity}}</td>
+            <td>{{if .Active}}<span class="badge b-good">активна</span>{{else}}<span class="badge">в архиве</span>{{end}}</td>
+            <td class="r"><div class="fleet-row-actions">
+              <a class="btn sm ghost icon-btn" href="/vehicles/{{.ID}}/edit?archive={{if $.Archived}}1{{else}}0{{end}}&amp;q={{$.Query}}" aria-label="Редактировать машину" title="Редактировать машину">{{template "fleet-icon" "edit"}}</a>
+              <form method="post" action="/vehicles/{{.ID}}/active">
+              <input type="hidden" name="view" value="vehicles"><input type="hidden" name="q" value="{{$.Query}}"><input type="hidden" name="archive" value="{{if $.Archived}}1{{else}}0{{end}}">
+              <input type="hidden" name="version" value="{{.UpdatedAt.Format "2006-01-02T15:04:05.999999999Z07:00"}}"><input type="hidden" name="active" value="{{if .Active}}false{{else}}true{{end}}">
+              <button class="btn sm ghost icon-btn" type="submit" aria-label="{{if .Active}}В архив{{else}}Вернуть в парк{{end}}" title="{{if .Active}}В архив{{else}}Вернуть в парк{{end}}">{{if .Active}}{{template "fleet-icon" "archive"}}{{else}}{{template "fleet-icon" "restore"}}{{end}}</button>
+            </form></div></td>
+          </tr>{{else}}<tr><td colspan="5" class="empty">{{if .Query}}Машины не найдены. Измените запрос.{{else}}{{if .Archived}}Архив машин пуст.{{else}}Машин пока нет. Добавьте первую ниже.{{end}}{{end}}</td></tr>{{end}}
         </tbody>
       </table>
+      {{end}}
     </div>
+  </section>
+  {{if not .Archived}}
+  <div class="fleet-add">
+    <h2>{{if eq .View "drivers"}}Добавить водителя{{else}}Добавить машину{{end}}</h2>
+    {{if eq .View "drivers"}}
     <form method="post" action="/drivers" class="add-form">
-      <div class="field" style="margin:0"><label>Имя</label><input name="name" placeholder="Иванов И." required></div>
-      <div class="field" style="margin:0"><label>Телефон</label><input name="phone" placeholder="+7 999 000 00 00" required></div>
-      <button class="btn" type="submit">Добавить</button>
+    <input type="hidden" name="command_key" value="{{commandKey}}">
+      <input type="hidden" name="view" value="drivers"><input type="hidden" name="q" value="{{.Query}}">
+      <div class="field"><label for="driver-name">ФИО</label><input id="driver-name" value="{{.Form.Name}}" name="name" placeholder="Иванов Иван Иванович" required></div>
+      <div class="field"><label for="driver-phone">Телефон</label><input id="driver-phone" value="{{.Form.Phone}}" name="phone" type="tel" placeholder="+7 999 000 00 00" required></div>
+      <button class="btn" type="submit">Добавить водителя</button>
     </form>
+    {{else}}
+    <form method="post" action="/vehicles" class="add-form">
+    <input type="hidden" name="command_key" value="{{commandKey}}">
+      <input type="hidden" name="view" value="vehicles"><input type="hidden" name="q" value="{{.Query}}">
+      <div class="field"><label for="vehicle-plate">Госномер</label><input id="vehicle-plate" name="plate" placeholder="Х123ХХ24" required value="{{.Form.Plate}}"></div>
+      <div class="field"><label for="vehicle-name">Марка</label><input id="vehicle-name" name="name" placeholder="Ford Transit" value="{{.Form.Name}}"></div>
+      <div class="field capacity-field"><label for="vehicle-capacity">Мест</label><input id="vehicle-capacity" type="number" name="capacity" min="1" max="2147483647" required value="{{.Form.Capacity}}"></div>
+      <button class="btn" type="submit">Добавить машину</button>
+    </form>
+    {{end}}
   </div>
+  {{end}}
 </div>
 {{template "layout-foot" .}}
+{{end}}
+
+{{define "fleet-icon"}}
+<svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+{{if eq . "edit"}}<path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/>
+{{else if eq . "archive"}}<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v12h14V8m-10 4h6"/>
+{{else if eq . "restore"}}<path d="M4 10a8 8 0 1 1 0 6M4 4v6h6"/>
+{{else if eq . "back"}}<path d="m10 5-7 7 7 7M3 12h18"/>
+{{end}}
+</svg>
 {{end}}

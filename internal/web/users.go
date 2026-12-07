@@ -4,9 +4,11 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
 	"github.com/MrPrograMax/marshrutka-plus/internal/repositories"
+	"github.com/MrPrograMax/marshrutka-plus/internal/services"
 )
 
 // roleOption — роль как вариант в выпадающем списке при создании учётки.
@@ -89,8 +91,17 @@ func (s *Server) toggleUser(w http.ResponseWriter, r *http.Request) {
 		s.forbidden(w, actor)
 		return
 	}
-	if err := s.d.Users.SetActive(r.Context(), target.ID, r.FormValue("active") == "true"); err != nil {
-		s.fail(w, "переключение учётки", err)
+	if raw := r.FormValue("active"); raw != "true" && raw != "false" {
+		s.renderUsers(w, r, "Выберите действие с доступом сотрудника заново.")
+		return
+	}
+	version, err := time.Parse(time.RFC3339Nano, r.FormValue("version"))
+	if err != nil {
+		s.renderUsers(w, r, userMutationError(repositories.ErrUserConflict))
+		return
+	}
+	if err := s.d.Users.SetActive(repositories.WithUserVersion(r.Context(), version), target.ID, r.FormValue("active") == "true"); err != nil {
+		s.renderUsers(w, r, userMutationError(err))
 		return
 	}
 	http.Redirect(w, r, "/users", http.StatusSeeOther)
@@ -106,11 +117,43 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 		s.forbidden(w, actor)
 		return
 	}
-	if err := s.d.Auth.SetPassword(r.Context(), target.ID, r.FormValue("password")); err != nil {
-		s.renderUsers(w, r, "Пароль: "+err.Error())
+	version, err := time.Parse(time.RFC3339Nano, r.FormValue("version"))
+	if err != nil {
+		s.renderUsers(w, r, userMutationError(repositories.ErrUserConflict))
+		return
+	}
+	if err := s.d.Auth.SetPassword(repositories.WithUserVersion(r.Context(), version), target.ID, r.FormValue("password")); err != nil {
+		s.renderUsers(w, r, userMutationError(err))
 		return
 	}
 	http.Redirect(w, r, "/users", http.StatusSeeOther)
+}
+
+func userMutationError(err error) string {
+	switch {
+	case errors.Is(err, services.ErrPasswordTooShort), errors.Is(err, services.ErrPasswordTooLong):
+		return err.Error()
+	case errors.Is(err, repositories.ErrUserConflict):
+		return "Учётная запись уже изменена. Проверьте актуальные данные и повторите действие."
+	case errors.Is(err, repositories.ErrUserAccess):
+		return "Доступ к этому действию изменился. Обновите страницу и проверьте права."
+	case errors.Is(err, repositories.ErrLastSuper):
+		return "Нельзя отключить последнего активного супера. Сначала создайте другую учётную запись с этой ролью."
+	default:
+		return "Не удалось изменить учётную запись. Проверьте данные и повторите действие."
+	}
+}
+
+func (s *Server) userHistory(w http.ResponseWriter, r *http.Request) {
+	actor, target, ok := s.userTarget(w, r)
+	if !ok {
+		return
+	}
+	if !canManage(actor.Role, target.Role) && actor.ID != target.ID {
+		s.forbidden(w, actor)
+		return
+	}
+	s.auditHistory("users")(w, r)
 }
 
 // userTarget разбирает id из пути и грузит целевую учётку; отдаёт актора и цель.

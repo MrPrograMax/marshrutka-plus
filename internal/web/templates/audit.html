@@ -1,0 +1,13 @@
+{{define "audit"}}
+{{template "layout-head" .}}
+<p><a href="{{.BackURL}}">← Назад</a></p>
+<div class="screen-head"><h1>История изменений</h1><span class="sub">Время Норильска · UTC+7</span></div>
+{{range .Rows}}
+<div class="card" style="margin-bottom:16px">
+  <div class="card-h"><h2>{{.Title}}</h2><span class="dim">{{.Time}} · {{.Actor}}</span></div>
+  {{if .Changes}}<div class="twrap"><table><thead><tr><th>Поле</th><th>Было</th><th>Стало</th></tr></thead><tbody>{{range .Changes}}<tr><td>{{.Field}}</td><td style="overflow-wrap:anywhere">{{.Before}}</td><td style="overflow-wrap:anywhere">{{.After}}</td></tr>{{end}}</tbody></table></div>{{end}}
+</div>
+{{else}}<div class="card"><p class="empty">Изменений пока нет. История ведётся с момента обновления приложения.</p></div>{{end}}
+{{if .NextURL}}<a class="btn ghost" href="{{.NextURL}}">Более ранние изменения</a>{{end}}
+{{template "layout-foot" .}}
+{{end}}

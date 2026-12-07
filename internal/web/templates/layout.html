@@ -1,5 +1,11 @@
 {{define "styles"}}<style>
+.duplicate-notice{border:1px solid var(--warn);border-radius:10px;padding:14px 16px;margin-bottom:18px;background:var(--surface)}
+.duplicate-notice h2{font-size:16px;margin:0 0 8px}
+.duplicate-notice p,.duplicate-notice li{font-size:14px;line-height:1.5}
+.duplicate-notice ul{padding-left:22px}
+
   :root {
+    color-scheme:light;
     --bg:#eef1f5; --surface:#fff; --surface-2:#f5f8fb; --ink:#16202b; --ink-2:#4a5866;
     --muted:#7c8a99; --border:#dbe2ea; --accent:#2c6e9e; --accent-ink:#fff;
     --good:#2e9e6b; --warn:#bf8420; --crit:#cd4949; --info:#3e7cb1;
@@ -7,27 +13,58 @@
     --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
   }
   @media (prefers-color-scheme:dark){:root{
+    color-scheme:dark;
     --bg:#0d131a; --surface:#161e27; --surface-2:#1c2731; --ink:#e7edf3; --ink-2:#a7b4c2;
     --muted:#6e7e8e; --border:#28323e; --accent:#57a6db; --accent-ink:#08131c;
     --good:#40ba86; --warn:#dca94c; --crit:#e56d6d; --info:#6fb0e0;
     --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 22px rgba(0,0,0,.32);
   }}
   *{box-sizing:border-box}
+  input::-webkit-calendar-picker-indicator{cursor:pointer;opacity:.9}
   body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
   a{color:var(--accent);text-decoration:none}
   a:hover{text-decoration:underline}
   .num{font-variant-numeric:tabular-nums}
   h1{font-size:20px;letter-spacing:-.015em;margin:0}
-  .topbar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:12px 20px;background:var(--surface);border-bottom:1px solid var(--border);box-shadow:var(--shadow)}
-  .brand{display:flex;align-items:center;gap:10px;font-weight:700}
-  .brand .logo{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:var(--accent);color:var(--accent-ink);font-weight:800;font-size:18px}
+  .topbar{position:sticky;top:0;z-index:10;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);grid-template-areas:"brand nav who";align-items:center;gap:18px;padding:12px 20px;background:var(--surface);border-bottom:1px solid var(--border);box-shadow:var(--shadow)}
+  .brand{grid-area:brand;display:flex;align-items:center;gap:10px;font-weight:700;min-width:0}
+  .brand>span:last-child{min-width:0;overflow-wrap:anywhere}
+  .brand .logo{width:30px;height:30px;flex:none;border-radius:8px;display:grid;place-items:center;background:var(--accent);color:var(--accent-ink);font-weight:800;font-size:18px}
   .brand small{display:block;font-weight:500;font-size:11px;color:var(--muted)}
-  .nav{display:flex;gap:4px;background:var(--surface-2);padding:4px;border-radius:10px;border:1px solid var(--border)}
+  .nav{display:flex;flex-wrap:wrap;gap:4px;background:var(--surface-2);padding:4px;border-radius:10px;border:1px solid var(--border)}
   .nav a{color:var(--ink-2);font-weight:600;font-size:13px;padding:7px 13px;border-radius:7px}
   .nav a.on{background:var(--surface);color:var(--ink);box-shadow:var(--shadow)}
   .nav a:hover{text-decoration:none}
-  .spacer{flex:1}
-  .who{display:flex;align-items:center;gap:10px;font-size:12px}
+  .nav a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .topbar>.nav{grid-area:nav;justify-self:center;justify-content:center;max-width:100%}
+  .who{grid-area:who;justify-self:end;display:flex;align-items:center;gap:10px;font-size:12px;min-width:0}
+  .who>.dim{min-width:0;overflow-wrap:anywhere;text-align:right}
+  .who>form{flex:none}
+  .guide-search{display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:18px;margin-bottom:20px}
+  .guide-search .field{flex:1 1 260px;margin:0;min-width:0}
+  .guide-search-hint{flex-basis:100%;margin:0;color:var(--ink-2);font-size:12px}
+  .guide-layout{display:grid;grid-template-columns:240px minmax(0,1fr);gap:20px;align-items:start}
+  .guide-jump{display:none}.guide-contents{padding:16px;scroll-margin-top:200px}.guide-group+.guide-group{margin-top:18px}
+  .guide-group h2,.guide-group-label{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-2);font-weight:700}
+  .guide-group h2{margin:0 8px 6px}.guide-group a{display:block;color:var(--ink-2);padding:7px 8px;border-radius:6px;font-size:13px;line-height:1.4}
+  .guide-group a[aria-current="page"]{color:var(--accent);background:var(--surface-2);font-weight:700}
+  .guide-group a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  .guide-main{min-width:0;overflow-wrap:anywhere}.guide-article,.guide-empty{padding:24px}
+  .guide-article h2,.guide-empty h2{font-size:22px;line-height:1.3;margin:8px 0 12px}
+  .guide-lead{font-size:16px;color:var(--ink-2);margin-bottom:24px}
+  .guide-article p,.guide-article li,.guide-article dd{line-height:1.7}
+  .guide-steps{padding-left:24px;margin:20px 0}.guide-steps li{padding-left:7px;margin-bottom:14px}
+  .guide-steps li::marker{color:var(--accent);font-weight:700}
+  .guide-notes{padding:2px 16px;background:var(--surface-2);border-left:3px solid var(--accent);border-radius:0 8px 8px 0}
+  .guide-terms{margin:20px 0}.guide-terms>div{padding:12px 0;border-bottom:1px solid var(--border)}
+  .guide-terms dt{font-weight:700}.guide-terms dd{margin:4px 0 0;color:var(--ink-2)}
+  .guide-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}.guide-links a{white-space:normal}
+  .guide-results-title{margin:0;font-size:20px}.guide-result-count{color:var(--ink-2)}
+  .guide-result{padding:18px 20px;margin-bottom:12px}.guide-result h3{font-size:16px;margin:0 0 8px}.guide-result p{margin:0 0 12px}
+  .guide-empty h3{margin-top:0}.guide-footer{font-size:12px;color:var(--ink-2);margin:16px 2px}
+  @media(max-width:700px){.guide-jump{display:inline-block;margin-bottom:14px}.guide-layout{display:flex;flex-direction:column}.guide-main{order:-1;width:100%}.guide-contents{width:100%}.guide-article,.guide-empty{padding:18px}.guide-article h2{font-size:20px}}
+  @media(max-width:1120px){.topbar{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"brand who" "nav nav";gap:12px 18px}}
+  @media(max-width:540px){.topbar{grid-template-columns:minmax(0,1fr) auto}.who{flex-direction:column;align-items:flex-end;gap:4px;max-width:40vw}}
   main{max-width:1000px;margin:0 auto;padding:22px 20px 60px}
   .screen-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:14px}
   .screen-head .sub{color:var(--muted);font-size:13px}
@@ -53,28 +90,49 @@
   .btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .region-h{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:16px 16px 6px;display:flex;align-items:center;gap:8px}
   .region-h::after{content:"";flex:1;height:1px;background:var(--border)}
-  .pax{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:10px 16px;border-top:1px solid var(--border)}
+  .pax{display:grid;grid-template-columns:minmax(0,1.4fr) 150px minmax(0,1.2fr) 102px;gap:20px;align-items:start;padding:18px 16px;border-top:1px solid var(--border)}
+  .pax>div{min-width:0;overflow-wrap:anywhere}
+  .pax{scroll-margin-top:90px}
+  .booking-feedback{grid-column:1/-1;font-size:12px;color:var(--good)}
+  .booking-feedback.err{color:var(--crit);margin:0}
+  .booking-reference{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .booking-reference .control-label{margin:0}
+  .booking-edit-link{display:inline-flex;padding:4px;color:var(--muted);border-radius:4px}
+  .booking-edit-link:hover{color:var(--accent);background:var(--surface-2)}
+  .booking-edit-link .action-icon{width:17px;height:17px}
+  .correction-history{margin-top:16px;padding:16px}
+  .correction-history summary{cursor:pointer;font-weight:600}
+  .correction-entry{padding-top:12px;overflow-wrap:anywhere}
   .pax .addr{font-weight:600}
   .pax .meta{font-size:12px;color:var(--muted)}
-  .pax .right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-  .assign{display:inline-flex;gap:6px;align-items:center}
-  .assign select{font:inherit;font-size:12px;border:1px solid var(--border);border-radius:8px;padding:5px 8px;background:var(--surface-2);color:var(--ink);max-width:170px}
-  .assign select:focus{outline:2px solid var(--accent);outline-offset:1px}
   .times{display:flex;gap:20px;flex-wrap:wrap;padding:14px 16px}
   .times .t-l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
   .times .t-v{font-size:16px;font-weight:700}
-  .field{display:grid;gap:5px;margin-bottom:12px}
-  .field label{font-size:12px;font-weight:650;color:var(--ink-2)}
-  .field input,.field select{font:inherit;font-size:14px;border:1px solid var(--border);border-radius:8px;padding:9px 11px;background:var(--surface-2);color:var(--ink)}
+  .field{display:grid;gap:5px;margin-bottom:12px;min-width:0}
+  .field label{min-height:22px;display:flex;align-items:center;font-size:12px;font-weight:650;color:var(--ink-2)}
+  .field input,.field select,.field textarea{font:inherit;font-size:14px;border:1px solid var(--border);border-radius:8px;padding:9px 11px;background:var(--surface-2);color:var(--ink);width:100%;min-width:0;max-width:100%}
   .field input:focus,.field select:focus{outline:2px solid var(--accent);outline-offset:1px}
   .row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+  .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+  .grid2>.card{min-width:0}
   @media (max-width:760px){.grid2{grid-template-columns:1fr}}
   .add-form,.dispatch-form{display:flex;gap:10px;align-items:end;flex-wrap:wrap;padding:14px 16px;border-top:1px solid var(--border)}
+  .add-form>.field,.dispatch-form>.field{flex:1 1 140px;max-width:100%}
+  .add-form>.field.capacity-field{flex:0 1 80px}
+  .summary-filters{margin:0 0 16px;padding:16px}
+  .summary-filters .add-form{border:0;padding:16px 0 0}
+  .period-links{display:flex;gap:8px;flex-wrap:wrap}
+  .period-links a.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+  .chart-wrap{padding:16px;overflow-x:auto}
+  .bar-chart{display:flex;gap:10px;min-width:240px}
+  .chart-column{flex:1;min-width:38px;text-align:center;font-variant-numeric:tabular-nums}
+  .chart-track{height:174px;padding-top:24px;display:flex;align-items:flex-end;justify-content:center;border-bottom:1px solid var(--border)}
+  .chart-bar{position:relative;width:70%;max-width:46px;min-height:2px;background:var(--accent);border-radius:5px 5px 0 0}
+  .chart-hour .chart-bar{background:var(--good)}
+  .chart-value{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);padding-bottom:4px;font-size:12px;font-weight:700;color:var(--ink)}
+  .chart-label{display:block;margin-top:8px;font-size:11px;color:var(--ink-2);white-space:nowrap}
   .add-form .field input,.dispatch-form .field select{font:inherit;font-size:14px;border:1px solid var(--border);border-radius:8px;padding:9px 11px;background:var(--surface-2);color:var(--ink)}
   .add-form .field input:focus,.dispatch-form .field select:focus{outline:2px solid var(--accent);outline-offset:1px}
-  .mini-input{font:inherit;font-size:12px;border:1px solid var(--border);border-radius:8px;padding:5px 8px;background:var(--surface-2);color:var(--ink);max-width:140px}
-  .mini-input:focus{outline:2px solid var(--accent);outline-offset:1px}
   .actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;align-items:center}
   .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:1px;background:var(--border)}
   .stat{background:var(--surface);padding:14px 16px}
@@ -87,6 +145,103 @@
   .auth-wrap{min-height:100vh;display:grid;place-items:center;padding:20px}
   .auth-card{width:100%;max-width:360px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);padding:24px}
   .auth-brand{display:flex;align-items:center;gap:10px;margin-bottom:18px;font-weight:700}
+  [hidden]{display:none!important}
+  .booking-form-wrap{max-width:600px;margin:0 auto}
+  .customer-name{font-weight:650;overflow-wrap:anywhere;margin-bottom:4px}
+  .pax-address{margin-top:4px;overflow-wrap:anywhere}
+  .control-label{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:650;color:var(--ink-2);margin-bottom:8px}
+  .assignment-form{display:grid;gap:8px}
+  .assignment-form select{width:100%;min-width:0;font:inherit;font-size:12px;border:1px solid var(--border);border-radius:8px;padding:8px;background:var(--surface-2);color:var(--ink)}
+  .assignment-form .btn{justify-self:start}
+  .booking-actions{display:flex;gap:8px;flex-wrap:wrap}
+  .booking-actions .btn{width:42px;height:42px;padding:0;justify-content:center}
+  .action-icon{width:20px;height:20px;flex:none}
+  .action-label{display:none}
+  .action-help .help-tip{width:max-content;max-width:calc(100vw - 24px);padding:8px 12px}
+  .booking-actions .action-complete,.dispatch-actions .action-complete{background:var(--good);border-color:var(--good);color:#082015}
+  .booking-actions .action-negative,.dispatch-actions .action-negative{background:color-mix(in srgb,var(--crit) 12%,var(--surface));border-color:var(--crit);color:color-mix(in srgb,var(--crit) 80%,var(--ink))}
+  .pax-notification{grid-column:1/-1;display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px dashed var(--border);padding-top:12px}
+  .pax-notification .control-label{margin:0}
+  .dispatch-actions-heading{text-align:center}
+  .dispatch-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;width:224px}
+  .dispatch-actions form{display:flex;margin:0}
+  .dispatch-actions .btn{width:100%;min-height:40px;justify-content:center;white-space:nowrap;gap:6px;padding:6px 8px}
+  .dispatch-actions .btn:hover{text-decoration:none;filter:brightness(1.08)}
+  .dispatch-actions .action-icon{width:18px;height:18px}
+  .dispatch-actions .action-arrive{background:color-mix(in srgb,var(--accent) 12%,var(--surface));border-color:var(--accent);color:var(--accent)}
+  @media(pointer:coarse){.dispatch-actions .btn{min-height:44px}}
+  .label-help{display:flex;align-items:center;gap:6px}
+  .help{display:inline-flex;align-items:center;vertical-align:middle}
+  .info-button{display:inline-flex;align-items:center;justify-content:center;flex:none;width:22px;height:22px;padding:0;border:1px solid var(--border);border-radius:50%;background:var(--surface-2);color:var(--ink-2);font:600 12px var(--font);cursor:help}
+  .info-button:hover,.info-button[aria-expanded="true"]{color:var(--accent);border-color:var(--accent)}
+  .info-button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .help-tip{position:fixed;z-index:30;width:280px;max-width:calc(100vw - 24px);padding:12px 14px;border:1px solid var(--border);border-radius:8px;background:var(--ink);color:var(--surface);box-shadow:var(--shadow);font-size:12px;font-weight:400;line-height:1.5;text-transform:none;letter-spacing:normal;text-align:left}
+  .airline-field{position:relative}
+  .suggestions{position:absolute;top:68px;left:0;right:0;z-index:20;margin:0;padding:4px;list-style:none;border:1px solid var(--border);border-radius:8px;background:var(--surface);box-shadow:var(--shadow);max-height:240px;overflow-y:auto}
+  .suggestions li{padding:8px;border-radius:5px;cursor:pointer;display:flex;justify-content:space-between;gap:8px}
+  .suggestions li:hover,.suggestions [aria-selected="true"]{background:var(--surface-2);color:var(--accent)}
+  .users-table td{vertical-align:top;padding-top:16px;padding-bottom:16px}
+  .users-table .password-cell{width:185px}
+  .users-table .access-cell{width:130px}
+  .password-editor summary{list-style:none;justify-content:center;min-width:150px}
+  .password-editor summary::-webkit-details-marker{display:none}
+  .password-editor form{display:grid;gap:8px;margin-top:12px}
+  .password-editor .field{margin:0}
+  .access-cell .btn{width:110px;justify-content:center}
+  .employee-create{padding:16px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px}
+  .employee-create>.btn{justify-self:start;grid-column:1/-1}
+  @media(max-width:850px){.pax{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.users-table{min-width:790px}}
+  @media(max-width:540px){.pax,.row2,.employee-create{grid-template-columns:minmax(0,1fr)}.card-h{flex-wrap:wrap}.topbar{padding:12px}.nav a{padding:6px 9px}.pax{gap:14px}.booking-actions .btn{width:auto;padding:8px 12px;min-height:44px;height:auto}.action-label{display:inline}.who{flex-wrap:wrap}}
+  .fleet-tabs{width:fit-content}
+  .fleet-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+  .archive-toggle{min-height:40px}
+  .archive-heading{font-size:16px;margin:0}
+  .fleet-row-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+  .icon-btn{width:38px;height:38px;padding:0;justify-content:center}
+  .fleet-edit-form{padding:20px}
+  .form-actions{display:flex;gap:10px;flex-wrap:wrap}
+  .nav-divider{width:1px;background:var(--border);margin:5px 4px}
+  .fleet-search{display:flex;align-items:end;gap:12px;padding:16px 16px 8px}
+  .fleet-search .field{flex:1;margin:0}
+  .fleet-count{padding:4px 16px 12px;color:var(--ink-2);font-size:12px;min-height:34px}
+  .fleet-scroll{height:clamp(240px,42vh,400px);overflow:auto;scrollbar-gutter:stable;border-top:1px solid var(--border)}
+  .fleet-scroll:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+  .fleet-table{min-width:560px}
+  .fleet-table thead th{position:sticky;top:0;z-index:1;background:var(--surface-2);box-shadow:0 1px 0 var(--border)}
+  .fleet-table td{height:58px}
+  .fleet-table th:first-child{width:29%}
+  .fleet-plate,.fleet-phone{white-space:nowrap}
+  .fleet-add{padding:16px;border-top:1px solid var(--border)}
+  .fleet-add h2{font-size:14px;margin:0 0 12px}
+  .fleet-add .add-form{padding:0;border:0}
+  .fleet-add .field{margin:0}
+  .airport-heading{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+  .airport-tools{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+  .airport-tools .nav{width:fit-content}
+  .airport-clock{display:flex;align-items:center;gap:12px}
+  .airport-clock time{font-size:20px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+  .airport-clock-meta{display:flex;flex-direction:column;gap:1px}
+  .airport-clock-label{font-size:11px;color:var(--ink-2)}
+  .airport-clock-date{font-size:11px;color:var(--muted)}
+  @media(max-width:540px){.airport-tools{align-items:flex-start;flex-direction:column}.nav-divider{display:none}}
+  .board-heading{align-items:center;justify-content:space-between;gap:14px;margin-bottom:18px}
+  .board-heading-main{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+  .board-tools{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:18px}
+  .board-date{display:flex;align-items:center;gap:4px;padding:4px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);max-width:100%}
+  .board-day-link{display:block;padding:7px 12px;font-size:13px;font-weight:600;border-radius:7px;color:var(--ink-2);white-space:nowrap}
+  .board-day-link:hover{text-decoration:none;color:var(--ink);background:var(--surface)}
+  .board-day-link.on,.board-calendar.on{background:var(--surface);box-shadow:var(--shadow);color:var(--ink)}
+  .board-calendar{border-left:1px solid var(--border);margin-left:4px;padding-left:8px;border-radius:7px;min-width:0}
+  .board-calendar input{display:block;width:145px;max-width:100%;min-width:0;border:0;border-radius:6px;background:transparent;color:var(--ink);font:inherit;font-size:13px;font-variant-numeric:tabular-nums;padding:6px 8px;cursor:pointer}
+  .board-day-link:focus-visible,.board-calendar input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  @media(max-width:540px){.board-date{width:100%;justify-content:space-between}.board-day-link{padding:8px 10px}.board-calendar{flex:1}.board-calendar input{width:100%}}
+  .planning-form{padding:16px;display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+  .trip-tools{display:flex;gap:8px;flex-wrap:wrap}.manifest{padding:16px}.manifest li{padding:12px;border-bottom:1px solid var(--border)}
+  .trip-window{grid-column:1/-1;margin:8px 0}.trip-window>summary{cursor:pointer;color:var(--ink-2);padding:8px 0}.trip-window .row2{margin-top:8px}
+  .manual-planning>summary{padding:14px 16px;cursor:pointer;font-weight:600;border-top:1px solid var(--border)}
+  .dispatch-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end}.dispatch-form>.field{margin:0;min-width:0}.dispatch-form>button{grid-column:1/-1;justify-self:end}
+  .trip-tools form{display:flex;gap:6px}
+  @media(max-width:700px){.dispatch-form{grid-template-columns:1fr}.planning-form>.btn{width:100%}}
 </style>{{end}}
 
 {{define "layout-head"}}<!doctype html>
@@ -100,60 +255,103 @@
 <body>
 <div class="topbar">
   <div class="brand"><span class="logo" aria-hidden="true">М</span><span>Маршрутка&nbsp;Плюс<small>Диспетчерская · Алыкель</small></span></div>
-  <nav class="nav">
+  <nav class="nav" aria-label="Основное меню">
     <a href="/" class="{{if eq .Nav "board"}}on{{end}}">Доска</a>
     <a href="/bookings/new" class="{{if eq .Nav "new"}}on{{end}}">Принять заявку</a>
-    {{if .CanFleet}}<a href="/fleet" class="{{if eq .Nav "fleet"}}on{{end}}">Парк</a>{{end}}
+    <a href="/airport" class="{{if eq .Nav "airport"}}on{{end}}">Табло Алыкеля</a>
+    {{if or .CanAnalytics .CanFleet .CanManageUsers}}<span class="nav-divider" aria-hidden="true"></span>{{end}}
     {{if .CanAnalytics}}<a href="/summary" class="{{if eq .Nav "summary"}}on{{end}}">Сводка</a>{{end}}
+    {{if .CanFleet}}<a href="/fleet" class="{{if eq .Nav "fleet"}}on{{end}}">Парк</a>{{end}}
     {{if .CanManageUsers}}<a href="/users" class="{{if eq .Nav "users"}}on{{end}}">Сотрудники</a>{{end}}
+    <a href="/help" class="{{if eq .Nav "guide"}}on{{end}}" {{if eq .Nav "guide"}}aria-current="page"{{else}}target="_blank" rel="noopener" title="Открыть помощь в новой вкладке, сохранив текущую форму"{{end}}>Помощь</a>
   </nav>
-  <div class="spacer"></div>
   <div class="who">
     {{if .UserName}}<span class="dim">{{.UserName}} · {{roleRu .UserRole}}</span>
     <form method="post" action="/logout" style="display:inline"><button class="btn sm ghost" type="submit">Выйти</button></form>{{end}}
   </div>
 </div>
 <main>
+{{if .NotificationNotice}}<div class="card" role="status" style="padding:12px 16px;margin-bottom:16px">{{.NotificationNotice}}</div>{{end}}
 {{end}}
 
 {{define "layout-foot"}}
 </main>
 <script src="/static/htmx.min.js"></script>
+<script src="/static/ui.js" defer></script>
 </body>
 </html>
 {{end}}
 
+{{define "help"}}
+<span class="help">
+  <button type="button" class="info-button" aria-label="Пояснение: {{.Label}}" aria-describedby="help-{{.ID}}" aria-expanded="false" title="{{.Text}}">?</button>
+  <span class="help-tip" id="help-{{.ID}}" role="tooltip" hidden>{{.Text}}</span>
+</span>
+{{end}}
+
 {{define "booking-row"}}
-<div class="pax" id="booking-{{.B.ID}}">
+<article class="pax" id="booking-{{.B.ID}}" aria-label="Заявка №{{.B.ID}}">
+  <div class="pax-contact">
+    <div class="booking-reference"><div class="control-label">Заявка №{{.B.ID}} · мест: {{.B.Seats}}</div><a class="booking-edit-link" href="/bookings/{{.B.ID}}/edit" aria-label="Редактировать заявку №{{.B.ID}}" title="Редактировать заявку">{{template "fleet-icon" "edit"}}</a></div>
+    {{if .B.CustomerName}}<div class="customer-name">{{.B.CustomerName}}</div>{{else}}<div class="dim">Имя не указано</div>{{end}}
+    <div class="num">{{.B.Phone}}</div>
+    <div class="pax-address">{{.B.DropoffAddr}}</div>{{if .B.Direction.ToAirport}}<div class="note">Забрать: {{dt .B.PickupAt}}</div>{{end}}
+    {{if .B.AcceptedBy}}<div class="meta">Принял: {{.B.AcceptedBy}}</div>{{end}}
+  </div>
   <div>
-    <div class="addr">{{.B.DropoffAddr}}</div>
-    <div class="meta num">{{.B.Phone}} · {{.B.Seats}} мест{{if .B.AcceptedBy}} · принял: {{.B.AcceptedBy}}{{end}}</div>
-  </div>
-  <div class="right">
-    {{if and .Dispatches (bkAssignable .B.Status)}}
-    <form method="post" action="/bookings/{{.B.ID}}/dispatch" class="assign">
-      <select name="dispatch_id" onchange="this.form.submit()">
-        <option value="">— не в машине —</option>
-        {{range .Dispatches}}<option value="{{.ID}}"{{if isAssigned $.B.DispatchID .ID}} selected{{end}}>{{.Label}}</option>{{end}}
-      </select>
-      <noscript><button class="btn sm ghost" type="submit">ок</button></noscript>
-    </form>
-    {{end}}
+    <div class="control-label">Статус заявки {{template "help" (help (printf "booking-%d" .B.ID) "Статус заявки" (bkHelp .B.Status))}}</div>
     <span class="badge {{bkCls .B.Status}}">{{bkRu .B.Status}}</span>
-    {{range .B.Status.NextStatuses}}
-    <form method="post" action="/bookings/{{$.B.ID}}/status"
-          hx-post="/bookings/{{$.B.ID}}/status" hx-target="#booking-{{$.B.ID}}" hx-swap="outerHTML"
-          style="display:inline">
-      <input type="hidden" name="status" value="{{.}}">
-      <button class="btn sm ghost" type="submit">→ {{bkRu .}}</button>
+  </div>
+  <div class="pax-vehicle">
+    <label class="control-label" for="dispatch-{{.B.ID}}">Машина для поездки</label>
+    {{if and (or .HasAvailable .B.DispatchID) (bkAssignable .B.Status)}}
+    <form method="post" action="/bookings/{{.B.ID}}/dispatch" class="assignment-form" hx-post="/bookings/{{.B.ID}}/dispatch" hx-target="#flight-workspace" hx-select="#flight-workspace" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <input type="hidden" name="version" value="{{.B.UpdatedAt.Format "2006-01-02T15:04:05.999999999Z07:00"}}">
+      <select id="dispatch-{{.B.ID}}" name="dispatch_id">
+        <option value="">Не назначена</option>
+        {{range .Dispatches}}{{if or .Available (isAssigned $.B.DispatchID .ID)}}<option value="{{.ID}}"{{if isAssigned $.B.DispatchID .ID}} selected{{end}}>{{.Label}}{{if not .Available}} · {{dispRu .Status}}{{end}}</option>{{end}}{{end}}
+      </select>
+      <button class="btn sm ghost" type="submit">Сохранить машину</button>
     </form>
-    {{end}}
-    {{with .Notify}}
-    <span class="badge {{notifyCls .Status}}" title="уведомление «подана»">{{notifyChanRu .Channel}}: {{notifyStatusRu .Status}}{{if gt .Attempts 0}} · попыток {{.Attempts}}{{end}}</span>
-    <form method="post" action="/notifications/{{.ID}}/retry" style="display:inline">
-      <button class="btn sm ghost" type="submit" title="повторить уведомление">↻</button>
-    </form>
+    {{else}}
+      <div>{{.Assignment}}</div>
+      {{if bkAssignable .B.Status}}<div class="note">Сначала назначьте машину на рейс выше.</div>{{end}}
     {{end}}
   </div>
-</div>
+  {{if .B.Status.NextStatuses}}
+  <div>
+    <div class="control-label">Действия</div>
+    <div class="booking-actions">
+      {{range .B.Status.NextStatuses}}
+      <form method="post" action="/bookings/{{$.B.ID}}/status"
+            hx-post="/bookings/{{$.B.ID}}/status" hx-target="#flight-workspace" hx-select="#flight-workspace" hx-swap="outerHTML" hx-disabled-elt="find button" class="help action-help">
+        <input type="hidden" name="version" value="{{$.B.UpdatedAt.Format "2006-01-02T15:04:05.999999999Z07:00"}}">
+        <input type="hidden" name="status" value="{{.}}">
+        <button class="btn sm {{if eq . "completed"}}action-complete{{else if or (eq . "rejected_no_seats") (eq . "no_show")}}ghost action-negative{{end}}" type="submit" aria-label="{{bkAction .}}" aria-describedby="action-{{$.B.ID}}-{{.}}" title="{{bkAction .}}">{{template "booking-action-icon" .}}<span class="action-label" aria-hidden="true">{{bkAction .}}</span></button>
+        <span class="help-tip" id="action-{{$.B.ID}}-{{.}}" role="tooltip" hidden>{{bkAction .}}</span>
+      </form>
+      {{end}}
+    </div>
+  </div>
+  {{end}}
+  {{if .Message}}<div class="booking-feedback" role="status">{{.Message}}</div>{{end}}
+  {{if .Error}}<div class="booking-feedback err" role="alert">{{.Error}}</div>{{end}}
+  {{with .Notify}}
+  <div class="pax-notification">
+    <span class="control-label">Уведомление о машине</span>
+    <span class="badge {{notifyCls .Status}}">{{notifyChanRu .Channel}}: {{notifyStatusRu .Status}}{{if gt .Attempts 0}} · попыток {{.Attempts}}{{end}}</span>
+    <form method="post" action="/notifications/{{.ID}}/retry"><button class="btn sm ghost" type="submit">Повторить уведомление</button></form>
+  </div>
+  {{end}}
+</article>
+{{end}}
+
+{{define "booking-action-icon"}}
+<svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+{{if eq . "confirmed"}}<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>
+{{else if eq . "completed"}}<path d="M5 21V4m0 0c5-5 9 5 14 0v10c-5 5-9-5-14 0"/>
+{{else if eq . "no_show"}}<circle cx="9" cy="7" r="3"/><path d="M3 21v-2a6 6 0 0 1 10-4m3-5 5 5m0-5-5 5"/>
+{{else if eq . "rejected_no_seats"}}<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>
+{{end}}
+</svg>
 {{end}}

@@ -1,0 +1,25 @@
+{{define "fleet-edit"}}
+{{template "layout-head" .}}
+<div class="booking-form-wrap">
+  <p style="margin-top:0"><a href="{{.BackURL}}">← {{if .Archived}}К архиву{{else}}К парку{{end}}</a> · <a href="/{{.View}}/{{.ID}}/history">История изменений</a></p>
+  <div class="screen-head"><h1>{{.Title}}</h1>{{if not .Active}}<span class="badge">В архиве</span>{{end}}</div>
+  <div class="card">
+    <form method="post" action="/{{.View}}/{{.ID}}/edit" class="fleet-edit-form">
+      <input type="hidden" name="version" value="{{.Version}}">
+      <input type="hidden" name="q" value="{{.Query}}"><input type="hidden" name="archive" value="{{if .Archived}}1{{else}}0{{end}}">
+      {{if .Error}}<div class="err" role="alert">{{.Error}} <a href="/{{.View}}/{{.ID}}/edit?q={{.Query}}&amp;archive={{if .Archived}}1{{else}}0{{end}}">Открыть актуальную карточку</a></div>{{end}}
+      {{if eq .View "drivers"}}
+      <div class="field"><label for="edit-name">ФИО</label><input id="edit-name" name="name" value="{{.Name}}" required></div>
+      <div class="field"><label for="edit-phone">Телефон</label><input id="edit-phone" type="tel" name="phone" value="{{.Phone}}" required></div>
+      {{else}}
+      <div class="field"><label for="edit-plate">Госномер</label><input id="edit-plate" name="plate" value="{{.Plate}}" required></div>
+      <div class="field"><label for="edit-name">Марка</label><input id="edit-name" name="name" value="{{.Name}}"></div>
+      <div class="field"><label for="edit-capacity">Мест</label><input id="edit-capacity" type="number" name="capacity" min="1" max="2147483647" value="{{.Capacity}}" required></div>
+      <div class="field"><label for="default-driver">Водитель для автоподбора</label><select name="default_driver_id" id="default-driver"><option value="">Не участвует в автоподборе</option>{{range .Drivers}}{{if or .Active (isAssigned $.DefaultDriverID .ID)}}<option value="{{.ID}}"{{if isAssigned $.DefaultDriverID .ID}} selected{{end}}>{{.Name}}{{if not .Active}} · в архиве{{end}}</option>{{end}}{{end}}</select><span class="note">Можно менять перед сменой. Занятость водителя проверяется при назначении.</span></div>
+      {{end}}
+      <div class="form-actions"><button class="btn" type="submit">Сохранить изменения</button><a class="btn ghost" href="{{.BackURL}}">Отмена</a></div>
+    </form>
+  </div>
+</div>
+{{template "layout-foot" .}}
+{{end}}

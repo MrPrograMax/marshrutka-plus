@@ -19,7 +19,8 @@ export GOOSE_DBSTRING
 
 .PHONY: help build run test vet lint fmt tidy tools \
         migrate-up migrate-down migrate-status migrate-create migrate-reset guard-db \
-        up down down-v clean
+        up down down-v local-up local-down local-status clean \
+        pilot-up pilot-down pilot-status pilot-backup pilot-check
 
 ## help: показать список целей
 help:
@@ -47,11 +48,11 @@ vet:
 
 ## fmt: отформатировать код
 fmt:
-	gofmt -w .
+	gofmt -w cmd internal
 
 ## lint: проверка форматирования + go vet (без внешних линтеров)
 lint:
-	@unformatted=$$(gofmt -l .); \
+	@unformatted=$$(gofmt -l cmd internal); \
 	if [ -n "$$unformatted" ]; then \
 		echo "gofmt: требуется форматирование:"; echo "$$unformatted"; exit 1; \
 	fi
@@ -106,3 +107,35 @@ down-v:
 ## clean: удалить артефакты сборки
 clean:
 	rm -rf bin
+
+## local-up: запустить без Docker (Go + PostgreSQL 16), данные в .local/
+local-up:
+	bash scripts/local.sh up
+
+## local-down: остановить локальное приложение и БД, сохранив данные
+local-down:
+	bash scripts/local.sh down
+
+## local-status: проверить локальное приложение и БД
+local-status:
+	bash scripts/local.sh status
+
+## pilot-up: запустить/обновить отдельный пилот на :8082, состояние в .pilot/
+pilot-up:
+	python3 scripts/pilot.py up
+
+## pilot-down: остановить пилот, сохранив данные, версии и бэкапы
+pilot-down:
+	python3 scripts/pilot.py down
+
+## pilot-status: проверить процессы и готовность пилота
+pilot-status:
+	python3 scripts/pilot.py status
+
+## pilot-backup: создать согласованный бэкап работающего пилота
+pilot-backup:
+	python3 scripts/pilot.py backup
+
+## pilot-check: проверить вместимость, подачи и другие инварианты БД
+pilot-check:
+	python3 scripts/pilot.py check

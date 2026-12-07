@@ -1,0 +1,44 @@
+{{define "booking-edit"}}
+{{template "layout-head" .}}
+<div class="booking-form-wrap">
+  <p style="margin-top:0"><a href="{{.BackURL}}">← К пассажирам рейса</a></p>
+  <div class="screen-head"><h1>{{.Title}}</h1></div>
+  <div class="card">
+    <form method="post" action="/bookings/{{.ID}}/edit" class="fleet-edit-form">
+      <input type="hidden" name="version" value="{{.Version}}">
+      {{if .Error}}<div class="err" role="alert">{{.Error}} <a href="/bookings/{{.ID}}/edit">Открыть актуальную заявку</a></div>{{end}}
+      <div class="row2">
+        <div class="field"><label for="edit-customer">На чьё имя заявка</label><input id="edit-customer" name="customer_name" value="{{.CustomerName}}" maxlength="200" required autocomplete="off"></div>
+        <div class="field"><label for="edit-phone">Телефон</label><input id="edit-phone" name="phone" type="tel" value="{{.Phone}}" required></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label for="edit-seats">Мест</label><input id="edit-seats" name="seats" type="number" min="1" max="2147483647" value="{{.Seats}}" required></div>
+        <div class="field"><label for="edit-region">Район</label><select id="edit-region" name="region">
+          <option value="kayerkan"{{if eq .Region "kayerkan"}} selected{{end}}>Кайеркан</option>
+          <option value="center"{{if eq .Region "center"}} selected{{end}}>Центр</option>
+          <option value="talnakh"{{if eq .Region "talnakh"}} selected{{end}}>Талнах</option>
+        </select></div>
+      </div>
+      <div class="field"><label for="edit-dropoff">{{if .Direction.ToAirport}}Адрес забора{{else}}Адрес высадки{{end}}</label><input id="edit-dropoff" name="dropoff" value="{{.Dropoff}}" required></div>
+      {{if .Direction.ToAirport}}<div class="field"><label for="edit-pickup">Время забора (UTC+7, необязательно)</label><input type="datetime-local" name="pickup_at" id="edit-pickup" value="{{.Pickup}}"></div>{{end}}
+      <div class="field"><div class="label-help"><label for="edit-status">Статус заявки</label>{{template "help" (help "status-correction" "Исправление статуса" "Если статус отмечен ошибочно, выберите правильный и укажите причину. Для пассажира, который подошёл после отметки «неявка», выберите «Подтверждена».")}}</div>
+        <select id="edit-status" name="status">
+          <option value="new"{{if eq .Status "new"}} selected{{end}}>Новая</option>
+          <option value="confirmed"{{if eq .Status "confirmed"}} selected{{end}}>Подтверждена</option>
+          <option value="completed"{{if eq .Status "completed"}} selected{{end}}>Выполнена</option>
+          <option value="no_show"{{if eq .Status "no_show"}} selected{{end}}>Неявка</option>
+          <option value="rejected_no_seats"{{if eq .Status "rejected_no_seats"}} selected{{end}}>Отказ — нет мест</option>
+        </select>
+      </div>
+      <div class="field"><label for="edit-reason">Причина исправления статуса</label><textarea id="edit-reason" name="reason" rows="2" maxlength="500" placeholder="Заполните, если меняете статус. Например: пассажир подошёл позже.">{{.Reason}}</textarea></div>
+      <div class="form-actions"><button class="btn" type="submit">Сохранить изменения</button><a class="btn ghost" href="{{.BackURL}}">Отмена</a></div>
+    </form>
+  </div>
+  {{if .Corrections}}
+  <details class="card correction-history"><summary>История исправлений статуса · {{len .Corrections}}</summary>
+    {{range .Corrections}}<div class="correction-entry"><strong>{{bkRu .From}} → {{bkRu .To}}</strong><div>{{.Reason}}</div><div class="note">{{.Actor}} · {{boardTime .CreatedAt}}</div></div>{{end}}
+  </details>
+  {{end}}
+</div>
+{{template "layout-foot" .}}
+{{end}}

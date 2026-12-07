@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'codex/**']
   pull_request:
     branches: [main]
 
@@ -49,18 +49,93 @@ jobs:
       - name: Apply migrations
         run: make migrate-up
 
-      - name: Test
-        run: make test
+      - name: Test with race detector
+        run: go test -race -count=1 ./...
 
       - name: Build
         run: make build
 
   docker:
-    name: docker build
+    name: compose smoke test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
-      # Сборка образа — заодно живая проверка Dockerfile и базовых тегов.
-      - name: Build image
-        run: docker build -t marshrutka-plus:ci .
+      # Проверяем все build-targets, миграции, dev-учётку и готовность приложения.
+      - name: Start local stack
+        run: docker compose up --build -d --wait --wait-timeout 180
+
+      - name: Check application
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:8080/healthz
+          curl --fail --silent --show-error -o "$RUNNER_TEMP/login.html" http://127.0.0.1:8080/login
+          grep -q 'Вход в диспетчерскую' "$RUNNER_TEMP/login.html"
+          curl --fail --silent --show-error -c "$RUNNER_TEMP/session.cookies" \
+            --data 'login=admin&password=admin12345' http://127.0.0.1:8080/login
+          curl --fail --silent --show-error -L -b "$RUNNER_TEMP/session.cookies" \
+            -o "$RUNNER_TEMP/board.html" http://127.0.0.1:8080/
+          grep -q 'Поездки из аэропорта' "$RUNNER_TEMP/board.html"
+          grep -q 'Звонки и сообщения отключены' "$RUNNER_TEMP/board.html"
+
+      - name: Compose diagnostics
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Stop local stack
+        if: always()
+        run: docker compose down -v
+
+  pilot:
+    name: pilot backup · restore · rollback
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: PostgreSQL 16 tools
+        run: |
+          if [ ! -x /usr/lib/postgresql/16/bin/pg_ctl ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-16
+          fi
+
+      - name: Install goose
+        run: make tools
+
+      - name: Exercise isolated pilot lifecycle
+        run: |
+          GOOSE="$(go env GOPATH)/bin/goose" python3 scripts/test-pilot.py \
+            --state "$RUNNER_TEMP/pilot-acceptance" \
+            --pg-bin /usr/lib/postgresql/16/bin
+
+      - name: Save acceptance report
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilot-acceptance
+          path: ${{ runner.temp }}/pilot-acceptance/acceptance.json
+          if-no-files-found: error
+
+  vps:
+    name: VPS runtime · roles · deployment guards
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Backup and deployment guard unit tests
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-vps-backup.py
+          PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-vps-control.py
+
+      - name: Encrypted backup test tool
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends restic
+
+      - name: Build and verify disposable VPS runtime
+        run: bash scripts/test-vps-runtime.sh

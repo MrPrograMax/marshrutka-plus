@@ -140,6 +140,55 @@ func TestFlightUpdateStatus(t *testing.T) {
 	}
 }
 
+func TestFlightUpsertPreservesLiveStatus(t *testing.T) {
+	db := testDB(t)
+	repo := NewPostgresFlightRepository(db)
+	ctx := context.Background()
+	id, err := repo.Upsert(ctx, sampleFlight())
+	if err != nil {
+		t.Fatal(err)
+	}
+	eta := time.Date(2026, 7, 21, 1, 30, 0, 0, time.UTC)
+	arrived := eta.Add(5 * time.Minute)
+	for _, state := range []struct {
+		status       models.FlightStatus
+		eta, arrived *time.Time
+	}{
+		{models.FlightDelayed, &eta, nil},
+		{models.FlightLanded, nil, &arrived},
+	} {
+		if err := repo.UpdateStatus(ctx, id, state.status, state.eta, state.arrived); err != nil {
+			t.Fatal(err)
+		}
+		// Новая телефонная заявка знает только расписание, без live-полей и UID.
+		input := sampleFlight()
+		input.YandexUID = nil
+		input.Status = ""
+		input.ScheduledAt = input.ScheduledAt.Add(time.Minute)
+		gotID, err := repo.Upsert(ctx, input)
+		if err != nil || gotID != id {
+			t.Fatalf("upsert: id=%d err=%v", gotID, err)
+		}
+		got, err := repo.Get(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != state.status || !sameTime(got.EstimatedAt, state.eta) || !sameTime(got.ArrivedAt, state.arrived) {
+			t.Fatalf("новая заявка изменила live-поля рейса: %+v", got)
+		}
+		if got.YandexUID == nil || *got.YandexUID != *sampleFlight().YandexUID || !got.ScheduledAt.Equal(input.ScheduledAt) {
+			t.Fatalf("расписание/UID после upsert: %+v", got)
+		}
+	}
+}
+
+func sameTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Equal(*b)
+}
+
 func TestBookingLifecycle(t *testing.T) {
 	db := testDB(t)
 	flights := NewPostgresFlightRepository(db)
@@ -152,14 +201,15 @@ func TestBookingLifecycle(t *testing.T) {
 	}
 
 	id, err := bookings.Create(ctx, &models.Booking{
-		FlightID:    flightID,
-		Seats:       2,
-		Phone:       "+70000000000",
-		DropoffAddr: "ул. Первомайская, 5",
-		Region:      models.RegionCenter,
-		Channel:     models.ChannelPhone,
-		Status:      models.StatusNew,
-		AcceptedBy:  "operator",
+		FlightID:     flightID,
+		Seats:        2,
+		CustomerName: "[test] Анна-Мария Петрова",
+		Phone:        "+70000000000",
+		DropoffAddr:  "ул. Первомайская, 5",
+		Region:       models.RegionCenter,
+		Channel:      models.ChannelPhone,
+		Status:       models.StatusNew,
+		AcceptedBy:   "operator",
 	})
 	if err != nil {
 		t.Fatalf("create booking: %v", err)
@@ -169,7 +219,7 @@ func TestBookingLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get booking: %v", err)
 	}
-	if got.Seats != 2 || got.Region != models.RegionCenter || got.Status != models.StatusNew || got.AcceptedBy != "operator" {
+	if got.CustomerName != "[test] Анна-Мария Петрова" || got.Seats != 2 || got.Region != models.RegionCenter || got.Status != models.StatusNew || got.AcceptedBy != "operator" {
 		t.Fatalf("неверные данные заявки: %+v", got)
 	}
 
@@ -188,11 +238,42 @@ func TestBookingLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list by flight: %v", err)
 	}
-	if len(list) != 1 || list[0].ID != id {
+	if len(list) != 1 || list[0].ID != id || list[0].CustomerName != "[test] Анна-Мария Петрова" {
 		t.Fatalf("ожидалась 1 заявка рейса, получено: %d", len(list))
 	}
 
 	if err := bookings.UpdateStatus(ctx, 999999, models.StatusConfirmed); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("ожидался ErrNotFound для несуществующей заявки, получено: %v", err)
 	}
+}
+
+func TestLegacyBookingWithoutCustomerName(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	flightID, err := NewPostgresFlightRepository(db).Upsert(ctx, sampleFlight())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	err = db.QueryRow(`INSERT INTO bookings (flight_id, seats, phone, dropoff_address, region, channel)
+		VALUES ($1, 2, '+70000000000', '[test] Адрес', 'center', 'phone') RETURNING id`, flightID).Scan(&id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	booking, err := NewPostgresBookingRepository(db).Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if booking.CustomerName != "" || booking.Seats != 2 || booking.FlightID != flightID {
+		t.Fatal("legacy booking could not be read with an empty customer name")
+	}
+}
+
+func bookingVersion(t *testing.T, repo *PostgresBookingRepository, id int64) time.Time {
+	t.Helper()
+	b, err := repo.Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.UpdatedAt
 }

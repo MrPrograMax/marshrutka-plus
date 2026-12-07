@@ -1,0 +1,20 @@
+{{define "trip-edit"}}
+{{template "layout-head" .}}
+<div class="booking-form-wrap">
+ <p><a href="/flights/{{.F.ID}}">← К рейсу {{.F.Airline}} {{.F.Number}}</a></p>
+ <div class="screen-head"><h1>Машина и время поездки</h1><span class="sub">{{directionRu .F.Direction}}</span></div>
+ <div class="card"><form method="post" class="fleet-edit-form">
+  <input type="hidden" name="version" value="{{.Version}}">
+  {{if .Error}}<p class="err" role="alert">{{.Error}} <a href="/dispatches/{{.D.ID}}/edit">Открыть актуальные данные</a></p>{{end}}
+  <div class="field"><label for="trip-vehicle">Машина</label><select name="vehicle_id" id="trip-vehicle" required>{{range .Vehicles}}{{if or .Active (eq .ID $.D.VehicleID)}}<option value="{{.ID}}"{{if eq .ID $.D.VehicleID}} selected{{end}}>{{.Plate}} · {{.Capacity}} мест{{if not .Active}} · в архиве{{end}}</option>{{end}}{{end}}</select></div>
+  <div class="field"><label for="trip-driver">Водитель</label><select name="driver_id" id="trip-driver" required>{{range .Drivers}}{{if or .Active (eq .ID $.D.DriverID)}}<option value="{{.ID}}"{{if eq .ID $.D.DriverID}} selected{{end}}>{{.Name}}{{if not .Active}} · в архиве{{end}}</option>{{end}}{{end}}</select></div>
+  <details class="trip-window" {{if or .Start .End}}open{{end}}><summary>Планирование по времени (необязательно)</summary>
+    <div class="row2"><div class="field"><label for="trip-start">Машина нужна с (UTC+7)</label><input type="datetime-local" id="trip-start" name="starts_at" value="{{.Start}}"></div><div class="field"><label for="trip-end">Освободится к (UTC+7)</label><input type="datetime-local" id="trip-end" name="ends_at" value="{{.End}}"></div></div>
+    <p class="note">Для планирования нескольких поездок заранее можно задать интервалы с учётом подъезда и запаса.</p>
+  </details>
+  <p class="note">Без времени машина закрепляется до завершения или отмены поездки. При замене машины пассажиры сохраняются.</p>
+  <div class="form-actions"><button class="btn" type="submit">Сохранить поездку</button><a class="btn ghost" href="/flights/{{.F.ID}}">Отмена</a></div>
+ </form></div>
+</div>
+{{template "layout-foot" .}}
+{{end}}

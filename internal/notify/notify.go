@@ -95,6 +95,9 @@ func (s *Service) ScheduleForDispatch(ctx context.Context, dispatchID int64) (in
 	if err != nil {
 		return 0, err
 	}
+	if f.Direction.ToAirport() {
+		return 0, nil
+	}
 	sendAt := s.now()
 	if f.ArrivedAt != nil {
 		if afterBuffer := f.ArrivedAt.Add(s.cfg.Buffer); afterBuffer.After(sendAt) {
@@ -173,6 +176,22 @@ func (s *Service) process(ctx context.Context, n *models.Notification) error {
 	b, err := s.bookings.Get(ctx, n.BookingID)
 	if err != nil {
 		return err
+	}
+	f, err := s.flights.Get(ctx, b.FlightID)
+	if err != nil {
+		return err
+	}
+	// Факт посадки может появиться или измениться уже после планирования.
+	// Повтор оператором тоже проходит этот гейт перед каждой попыткой доставки.
+	if f.ArrivedAt == nil {
+		n.ScheduledAt = s.now().Add(s.cfg.RetryInterval)
+		n.LastError = "ожидаем подтверждения посадки"
+		return s.notes.Update(ctx, n)
+	}
+	if afterBuffer := f.ArrivedAt.Add(s.cfg.Buffer); afterBuffer.After(s.now()) {
+		n.ScheduledAt = afterBuffer
+		n.LastError = "ожидаем окончания буфера после посадки"
+		return s.notes.Update(ctx, n)
 	}
 	sender, ok := s.senders[n.Channel]
 	if !ok {

@@ -1,0 +1,139 @@
+name: marshrutka-pilot
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app-image: &app-image
+  image: ${APP_IMAGE:?Set APP_IMAGE to the verified release image}
+  build:
+    context: ../..
+    dockerfile: deploy/pilot/Dockerfile
+    args:
+      RELEASE_SHA: ${RELEASE_SHA:?Set the verified full RELEASE_SHA}
+
+x-tool: &tool
+  <<: *app-image
+  profiles: [tools]
+  restart: "no"
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [database]
+  logging: *logging
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    # Official multi-platform image manifest, verified on 2026-12-07.
+    image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: marshrutka
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a unique bootstrap database password}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+      OWNER_DB_PASSWORD: ${OWNER_DB_PASSWORD:?Set a unique migration owner password}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set a unique application database password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init-db:/docker-entrypoint-initdb.d:ro
+    networks: [database]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres -d marshrutka"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+    logging: *logging
+
+  app:
+    <<: *app-image
+    # A Docker daemon restart must wait for the accepted systemd startup gates.
+    restart: on-failure
+    init: true
+    stop_grace_period: 20s
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      APP_ADDR: :8080
+      DATABASE_URL: postgres://marshrutka_app:${APP_DB_PASSWORD:?Set APP_DB_PASSWORD}@db:5432/marshrutka?sslmode=disable
+      APP_SECURE_COOKIES: "true"
+      APP_NOTIFY_DEMO: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      BOARD_URL: ${BOARD_URL:-}
+    networks: [edge, database]
+    deploy:
+      replicas: 1
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+    logging: *logging
+
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: on-failure
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      DOMAIN: ${DOMAIN:?Set the public DNS hostname before deployment}
+      ACME_EMAIL: ${ACME_EMAIL:?Set an address for certificate expiry notices}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [edge]
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+    logging: *logging
+
+  migrate:
+    <<: *tool
+    environment:
+      GOOSE_DRIVER: postgres
+      GOOSE_DBSTRING: postgres://marshrutka_owner:${OWNER_DB_PASSWORD:?Set OWNER_DB_PASSWORD}@db:5432/marshrutka?sslmode=disable
+    entrypoint: [goose, -dir, /app/migrations]
+    command: [up]
+
+  adduser:
+    <<: *tool
+    environment:
+      DATABASE_URL: postgres://marshrutka_app:${APP_DB_PASSWORD:?Set APP_DB_PASSWORD}@db:5432/marshrutka?sslmode=disable
+      ADDUSER_PASSWORD: ${ADDUSER_PASSWORD:-}
+    entrypoint: [/app/adduser]
+
+networks:
+  edge:
+  database:
+    internal: true
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -112,7 +113,7 @@ func TestDispatchLifecycleAndAssignment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create booking: %v", err)
 	}
-	if err := bookings.Assign(ctx, bID, &dispID); err != nil {
+	if err := bookings.Assign(ctx, bID, &dispID, bookingVersion(t, bookings, bID)); err != nil {
 		t.Fatalf("assign booking: %v", err)
 	}
 	if b, _ := bookings.Get(ctx, bID); b.DispatchID == nil || *b.DispatchID != dispID {
@@ -120,7 +121,7 @@ func TestDispatchLifecycleAndAssignment(t *testing.T) {
 	}
 
 	// Снятие распределения.
-	if err := bookings.Assign(ctx, bID, nil); err != nil {
+	if err := bookings.Assign(ctx, bID, nil, bookingVersion(t, bookings, bID)); err != nil {
 		t.Fatalf("unassign booking: %v", err)
 	}
 	if b, _ := bookings.Get(ctx, bID); b.DispatchID != nil {
@@ -168,7 +169,83 @@ func TestAssignCrossFlightRejected(t *testing.T) {
 		t.Fatalf("create booking A: %v", err)
 	}
 
-	if err := bookings.Assign(ctx, bA, &dispB); err == nil {
+	if err := bookings.Assign(ctx, bA, &dispB, bookingVersion(t, bookings, bA)); err == nil {
 		t.Fatal("распределение заявки рейса A в подачу рейса B должно быть отклонено составным FK")
+	}
+}
+
+func TestFleetEditPreservesArchiveAndDispatches(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	vehicles, drivers := NewPostgresVehicleRepository(db), NewPostgresDriverRepository(db)
+	dispatches := NewPostgresDispatchRepository(db)
+	vehicleID, err := vehicles.Create(ctx, &models.Vehicle{Plate: "TEST-EDIT-1", Name: "Van", Capacity: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	driverID, err := drivers.Create(ctx, &models.Driver{Name: "[test] Driver", Phone: "+70000000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flightID, err := NewPostgresFlightRepository(db).Upsert(ctx, sampleFlight())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatchID, err := dispatches.Create(ctx, &models.Dispatch{FlightID: flightID, VehicleID: vehicleID, DriverID: driverID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, active := range []bool{false, true} {
+		if err := vehicles.SetActive(ctx, vehicleID, active); err != nil {
+			t.Fatal(err)
+		}
+		if err := drivers.SetActive(ctx, driverID, active); err != nil {
+			t.Fatal(err)
+		}
+		vehicleBefore, e := vehicles.Get(ctx, vehicleID)
+		capacityMust(t, e)
+		driverBefore, e := drivers.Get(ctx, driverID)
+		capacityMust(t, e)
+		// Active передан противоположный: редактирование реквизитов не должно менять архив.
+		if err := vehicles.Update(ctx, &models.Vehicle{ID: vehicleID, UpdatedAt: vehicleBefore.UpdatedAt, Plate: "TEST-EDIT-2", Name: "Updated van", Capacity: 12, Active: !active}); err != nil {
+			t.Fatal(err)
+		}
+		if err := drivers.Update(ctx, &models.Driver{ID: driverID, UpdatedAt: driverBefore.UpdatedAt, Name: "[test] Updated driver", Phone: "+70000000002", Active: !active}); err != nil {
+			t.Fatal(err)
+		}
+		vehicle, err := vehicles.Get(ctx, vehicleID)
+		if err != nil || vehicle.Plate != "TEST-EDIT-2" || vehicle.Capacity != 12 || vehicle.Active != active {
+			t.Fatalf("vehicle update failed: %v", err)
+		}
+		driver, err := drivers.Get(ctx, driverID)
+		if err != nil || driver.Name != "[test] Updated driver" || driver.Phone != "+70000000002" || driver.Active != active {
+			t.Fatalf("driver update failed: %v", err)
+		}
+		dispatch, err := dispatches.Get(ctx, dispatchID)
+		if err != nil || dispatch.VehicleID != vehicleID || dispatch.DriverID != driverID {
+			t.Fatal("dispatch links changed")
+		}
+	}
+	otherID, err := vehicles.Create(ctx, &models.Vehicle{Plate: "TEST-DUPLICATE", Capacity: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vehicles.SetActive(ctx, otherID, false); err != nil {
+		t.Fatal(err)
+	}
+	vehicleBefore, e := vehicles.Get(ctx, vehicleID)
+	capacityMust(t, e)
+	if err := vehicles.Update(ctx, &models.Vehicle{ID: vehicleID, UpdatedAt: vehicleBefore.UpdatedAt, Plate: "TEST-DUPLICATE", Capacity: 3}); !errors.Is(err, ErrDuplicatePlate) {
+		t.Fatalf("expected duplicate plate, got %v", err)
+	}
+	vehicle, err := vehicles.Get(ctx, vehicleID)
+	if err != nil || vehicle.Plate != "TEST-EDIT-2" || vehicle.Capacity != 12 {
+		t.Fatal("failed edit changed vehicle")
+	}
+	if err := vehicles.Update(ctx, &models.Vehicle{ID: 999999, Plate: "MISSING", Capacity: 8}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected missing vehicle, got %v", err)
+	}
+	if err := drivers.Update(ctx, &models.Driver{ID: 999999, Name: "Missing", Phone: "+70000000003"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected missing driver, got %v", err)
 	}
 }

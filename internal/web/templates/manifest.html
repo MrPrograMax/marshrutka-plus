@@ -1,0 +1,16 @@
+{{define "manifest"}}
+{{template "layout-head" .}}
+<p><a href="/flights/{{.F.ID}}">← К рейсу {{.F.Airline}} {{.F.Number}}</a></p>
+<div class="screen-head"><h1>Маршрут · {{.Vehicle.Plate}}</h1><span class="sub">{{directionRu .F.Direction}}</span></div>
+<div class="card manifest">
+ {{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
+ <p><b>{{.Driver.Name}}</b> · {{.Driver.Phone}}</p>
+ {{if .D.StartsAt}}<p>{{dt .D.StartsAt}} → {{dt .D.EndsAt}} · Норильск, UTC+7</p>{{else if .D.Status.NextStatuses}}<p class="note">Машина закреплена до завершения или отмены поездки.</p>{{end}}
+ <div class="trip-tools">{{if .MapURL}}<a class="btn" href="{{.MapURL}}" target="_blank" rel="noopener noreferrer">Открыть маршрут в Яндекс Картах</a>{{end}}{{if .D.Status.NextStatuses}}<a class="btn ghost" href="/dispatches/{{.D.ID}}/edit">Машина и время</a>{{end}}</div>
+ <p class="note">Проверьте адреса и порядок остановок перед выездом. Карты проложат дорогу через указанные точки; время забора задаёт оператор.</p>
+ {{if not .F.Direction.ToAirport}}<h2>Аэропорт Алыкель →</h2>{{end}}
+ <ol>{{range .Stops}}<li><b>{{.DropoffAddr}}</b><div>{{.CustomerName}} · {{.Phone}} · {{.Seats}} мест</div>{{if $.F.Direction.ToAirport}}<div>Забрать: {{dt .PickupAt}}</div>{{end}}<div class="trip-tools"><a href="/bookings/{{.ID}}/edit">Изменить заявку</a>{{if $.D.Status.NextStatuses}}<form method="post" action="/dispatches/{{$.D.ID}}/route"><input type="hidden" name="version" value="{{$.D.UpdatedAt.Format "2006-01-02T15:04:05.999999999Z07:00"}}"><input type="hidden" name="booking_id" value="{{.ID}}"><button class="btn sm ghost" name="step" value="-1" aria-label="Остановку заявки {{.ID}} выше">↑</button><button class="btn sm ghost" name="step" value="1" aria-label="Остановку заявки {{.ID}} ниже">↓</button></form>{{end}}</div></li>{{else}}<li>Пассажиры пока не распределены.</li>{{end}}</ol>
+ {{if .F.Direction.ToAirport}}<h2>→ Аэропорт Алыкель</h2><p>Вылет {{.F.Airline}} {{.F.Number}} · {{boardTime .F.ScheduledAt}}</p>{{end}}
+</div>
+{{template "layout-foot" .}}
+{{end}}

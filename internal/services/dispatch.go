@@ -12,13 +12,13 @@ import (
 type dispatchRepository interface {
 	Create(ctx context.Context, d *models.Dispatch) (int64, error)
 	Get(ctx context.Context, id int64) (*models.Dispatch, error)
-	UpdateStatus(ctx context.Context, id int64, status models.DispatchStatus, dispatchedAt *time.Time) error
+	TransitionStatus(ctx context.Context, id int64, status models.DispatchStatus, dispatchedAt *time.Time, version time.Time) error
 }
 
 // bookingAssigner — единственное, что DispatchService требует от заявок:
 // распределить/снять распределение.
 type bookingAssigner interface {
-	Assign(ctx context.Context, id int64, dispatchID *int64) error
+	Assign(ctx context.Context, id int64, dispatchID *int64, version time.Time) error
 }
 
 // DispatchService — операции над подачами: создание, переходы статуса и
@@ -48,7 +48,7 @@ func (s *DispatchService) Create(ctx context.Context, flightID, vehicleID, drive
 // SetStatus переводит подачу в новый статус, проверяя допустимость перехода.
 // Переход в «подана» означает, что машина подъехала: тогда же проставляется
 // dispatched_at (решение №19). Недопустимый переход — ошибка, БД не трогаем.
-func (s *DispatchService) SetStatus(ctx context.Context, id int64, next models.DispatchStatus) error {
+func (s *DispatchService) SetStatus(ctx context.Context, id int64, next models.DispatchStatus, version time.Time) error {
 	current, err := s.dispatches.Get(ctx, id)
 	if err != nil {
 		return err
@@ -61,15 +61,15 @@ func (s *DispatchService) SetStatus(ctx context.Context, id int64, next models.D
 		now := time.Now()
 		dispatchedAt = &now
 	}
-	return s.dispatches.UpdateStatus(ctx, id, next, dispatchedAt)
+	return s.dispatches.TransitionStatus(ctx, id, next, dispatchedAt, version)
 }
 
 // Assign распределяет заявку в подачу. Подачу чужого рейса отклонит составной FK.
-func (s *DispatchService) Assign(ctx context.Context, bookingID, dispatchID int64) error {
-	return s.bookings.Assign(ctx, bookingID, &dispatchID)
+func (s *DispatchService) Assign(ctx context.Context, bookingID, dispatchID int64, version time.Time) error {
+	return s.bookings.Assign(ctx, bookingID, &dispatchID, version)
 }
 
 // Unassign снимает распределение заявки.
-func (s *DispatchService) Unassign(ctx context.Context, bookingID int64) error {
-	return s.bookings.Assign(ctx, bookingID, nil)
+func (s *DispatchService) Unassign(ctx context.Context, bookingID int64, version time.Time) error {
+	return s.bookings.Assign(ctx, bookingID, nil, version)
 }

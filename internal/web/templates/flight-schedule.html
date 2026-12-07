@@ -1,0 +1,17 @@
+{{define "flight-schedule"}}
+{{template "layout-head" .}}
+<div class="booking-form-wrap">
+  <p><a href="/flights/{{.F.ID}}">← К рейсу</a></p>
+  <div class="screen-head"><h1>Расписание {{.F.Airline}} {{.F.Number}}</h1><span class="sub">{{flDate .F.FlightDate}} · {{directionRu .F.Direction}}</span></div>
+  <div class="card">
+    <form method="post" action="/flights/{{.F.ID}}/schedule" class="fleet-edit-form">
+      <input type="hidden" name="version" value="{{.Version}}">
+      {{if .Error}}<div class="err" role="alert">{{.Error}} <a href="/flights/{{.F.ID}}/schedule">Открыть актуальное расписание</a></div>{{end}}
+      <p class="note">Изменение применяется ко всем заявкам этого авиарейса. Время забора пассажиров остаётся прежним.</p>
+      <div class="field"><label for="flight-scheduled">{{if .F.Direction.ToAirport}}План вылета{{else}}План прилёта{{end}} (Норильск, UTC+7)</label><input id="flight-scheduled" type="time" name="scheduled" value="{{.Scheduled}}" required></div>
+      <div class="form-actions"><button class="btn" type="submit">Сохранить расписание</button><a class="btn ghost" href="/flights/{{.F.ID}}">Отмена</a></div>
+    </form>
+  </div>
+</div>
+{{template "layout-foot" .}}
+{{end}}

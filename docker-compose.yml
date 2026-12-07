@@ -13,7 +13,7 @@ services:
       POSTGRES_PASSWORD: marshrutka
       POSTGRES_DB: marshrutka
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -53,11 +53,20 @@ services:
     environment:
       APP_ADDR: ":8080"
       DATABASE_URL: *db-url
-      LOG_LEVEL: "info"
-      # Табло и уведомления — по умолчанию ручной режим/заглушки; раскомментировать при интеграции:
-      # BOARD_URL: "https://www.airport-norilsk.ru/local/components/airport/info/templates/.default/ajax.php"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      BOARD_URL: "${BOARD_URL:-}"
+      APP_SECURE_COOKIES: "${APP_SECURE_COOKIES:-false}"
+      APP_NOTIFY_BUFFER: "${APP_NOTIFY_BUFFER:-5m}"
+      APP_NOTIFY_TICK: "${APP_NOTIFY_TICK:-30s}"
+      APP_NOTIFY_DEMO: "${APP_NOTIFY_DEMO:-false}"
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
     depends_on:
       migrate:
         condition: service_completed_successfully

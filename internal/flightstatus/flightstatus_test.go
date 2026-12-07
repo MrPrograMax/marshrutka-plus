@@ -16,6 +16,7 @@ func (b fakeBoard) Arrivals(context.Context) ([]Arrival, error) { return b.arriv
 
 // fakeFlights — подмена FlightRepository: рейсы дня и запись вызовов UpdateStatus.
 type fakeFlights struct {
+	repositories.FlightRepository
 	day     []models.Flight
 	updates map[int64]flightUpdate
 }
@@ -48,13 +49,17 @@ func TestSync(t *testing.T) {
 		day: []models.Flight{
 			{ID: 1, Airline: "S7", Number: "2581"},
 			{ID: 2, Airline: "Y7", Number: "103"},
+			{ID: 3, Airline: "Y7", Number: "103", Direction: models.Departure},
 		},
 		updates: map[int64]flightUpdate{},
 	}
 	board := fakeBoard{arrivals: []Arrival{
+		{Airline: "Y7", Number: "103", Scheduled: sched, SourceStatus: "Уточните позже"}, // неизвестный статус не записывается
 		{Airline: "S7", Number: "2581", Status: models.FlightLanded, Scheduled: sched},
 		{Airline: "Y7", Number: "103", Status: models.FlightDelayed, Scheduled: sched, Estimated: &eta},
-		{Airline: "U6", Number: "999", Status: models.FlightLanded, Scheduled: sched}, // нет такого рейса
+		{Airline: "U6", Number: "999", Status: models.FlightLanded, Scheduled: sched},                   // нет такого рейса
+		{Airline: "Y7", Number: "103", Status: models.FlightLanded, Scheduled: sched.AddDate(0, 0, -1)}, // вчерашний рейс
+		{Airline: "Y7", Number: "103", Status: models.FlightLanded},                                     // неизвестная дата
 	}}
 
 	n, err := Sync(ctx, board, flights, now)
@@ -68,7 +73,7 @@ func TestSync(t *testing.T) {
 
 	// Прилетел → landed + факт посадки.
 	u1 := flights.updates[1]
-	if u1.status != models.FlightLanded || u1.arr == nil {
+	if u1.status != models.FlightLanded || u1.arr == nil || !u1.arr.Equal(now) {
 		t.Fatalf("рейс 1: ждём landed + arrived, получено %+v", u1)
 	}
 	// Задержка → delayed + ETA, факт посадки не проставлен.
@@ -78,5 +83,14 @@ func TestSync(t *testing.T) {
 	}
 	if _, ok := flights.updates[0]; ok {
 		t.Error("несуществующий рейс не должен обновляться")
+	}
+
+	// Повторное наблюдение не отодвигает время посадки и буфер уведомлений.
+	flights.day[0].ArrivedAt = u1.arr
+	if _, err := Sync(ctx, board, flights, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := flights.updates[1].arr; got == nil || !got.Equal(now) {
+		t.Fatalf("повторный опрос изменил время посадки: %v", got)
 	}
 }

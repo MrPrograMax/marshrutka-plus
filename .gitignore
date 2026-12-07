@@ -10,6 +10,11 @@
 
 # Build output
 /bin/
+/.local/
+/.pilot/
+/output/
+/tmp/
+__pycache__/
 
 # Test binary, built with `go test -c`
 *.test
@@ -29,6 +34,8 @@ go.work.sum
 
 # env file
 .env
+.env.*
+!.env.example
 
 # Editor/IDE
 .idea/

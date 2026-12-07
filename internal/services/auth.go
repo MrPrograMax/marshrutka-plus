@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -16,7 +17,23 @@ import (
 var ErrInvalidCredentials = errors.New("неверные учётные данные")
 
 // MinPasswordLen — минимальная длина пароля при заведении учётки и сбросе.
-const MinPasswordLen = 6
+const MinPasswordLen = 8
+
+// ErrPasswordTooShort означает слишком короткий пароль сотрудника.
+var ErrPasswordTooShort = errors.New("пароль должен содержать не менее 8 символов")
+
+// ErrPasswordTooLong означает превышение ограничения bcrypt.
+var ErrPasswordTooLong = errors.New("пароль слишком длинный: сократите его")
+
+func validatePassword(password string) error {
+	if utf8.RuneCountInString(password) < MinPasswordLen {
+		return ErrPasswordTooShort
+	}
+	if len(password) > 72 {
+		return ErrPasswordTooLong
+	}
+	return nil
+}
 
 // userRepository — что AuthService требует от хранилища учёток.
 type userRepository interface {
@@ -68,8 +85,8 @@ func (s *AuthService) CreateUser(ctx context.Context, login, password string, ro
 	if login == "" {
 		return 0, fmt.Errorf("логин обязателен")
 	}
-	if len(password) < MinPasswordLen {
-		return 0, fmt.Errorf("пароль короче %d символов", MinPasswordLen)
+	if err := validatePassword(password); err != nil {
+		return 0, err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), s.cost)
 	if err != nil {
@@ -85,8 +102,8 @@ func (s *AuthService) CreateUser(ctx context.Context, login, password string, ro
 
 // SetPassword задаёт новый пароль существующей учётке (сброс админом или самим собой).
 func (s *AuthService) SetPassword(ctx context.Context, userID int64, password string) error {
-	if len(password) < MinPasswordLen {
-		return fmt.Errorf("пароль короче %d символов", MinPasswordLen)
+	if err := validatePassword(password); err != nil {
+		return err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), s.cost)
 	if err != nil {

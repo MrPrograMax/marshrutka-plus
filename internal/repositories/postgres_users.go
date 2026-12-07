@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	sq "github.com/Masterminds/squirrel"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/MrPrograMax/marshrutka-plus/internal/models"
 )
@@ -24,11 +25,23 @@ func NewPostgresUserRepository(db *sql.DB) *PostgresUserRepository {
 	return &PostgresUserRepository{db: db}
 }
 
-var userColumns = []string{"id", "login", "password_hash", "role", "name", "active", "created_at", "updated_at"}
+var userColumns = []string{"id", "login", "password_hash", "role", "name", "active", "created_at", "updated_at", "security_version"}
 
 // Create сохраняет пользователя. active не вставляется — новая учётка активна
 // по умолчанию (DEFAULT true в схеме).
 func (r *PostgresUserRepository) Create(ctx context.Context, u *models.User) (int64, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockPlanning(ctx, tx); err != nil {
+		return 0, err
+	}
+	if err := checkUserActor(ctx, tx, 0, u.Role, false); err != nil {
+		return 0, err
+	}
+
 	query, args, err := builder.Insert("users").
 		Columns("login", "password_hash", "role", "name").
 		Values(u.Login, u.PasswordHash, u.Role, u.Name).
@@ -38,10 +51,14 @@ func (r *PostgresUserRepository) Create(ctx context.Context, u *models.User) (in
 		return 0, err
 	}
 	var id int64
-	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&id); err != nil {
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&id); err != nil {
+		var pgerr *pgconn.PgError
+		if errors.As(err, &pgerr) && pgerr.Code == "23505" {
+			return 0, ErrDuplicateLogin
+		}
 		return 0, fmt.Errorf("create user: %w", err)
 	}
-	return id, nil
+	return id, tx.Commit()
 }
 
 func (r *PostgresUserRepository) GetByLogin(ctx context.Context, login string) (*models.User, error) {
@@ -90,26 +107,11 @@ func (r *PostgresUserRepository) List(ctx context.Context) ([]models.User, error
 }
 
 func (r *PostgresUserRepository) SetActive(ctx context.Context, id int64, active bool) error {
-	return setActive(ctx, r.db, "users", id, active)
+	return r.changeAccess(ctx, id, &active, nil)
 }
 
 func (r *PostgresUserRepository) UpdatePasswordHash(ctx context.Context, id int64, hash string) error {
-	query, args, err := builder.Update("users").
-		Set("password_hash", hash).
-		Set("updated_at", sq.Expr("now()")).
-		Where(sq.Eq{"id": id}).
-		ToSql()
-	if err != nil {
-		return err
-	}
-	res, err := r.db.ExecContext(ctx, query, args...)
-	if err != nil {
-		return fmt.Errorf("update password: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return r.changeAccess(ctx, id, nil, &hash)
 }
 
 func scanUser(s rowScanner) (*models.User, error) {
@@ -118,7 +120,7 @@ func scanUser(s rowScanner) (*models.User, error) {
 		role string
 	)
 	if err := s.Scan(&u.ID, &u.Login, &u.PasswordHash, &role, &u.Name, &u.Active,
-		&u.CreatedAt, &u.UpdatedAt); err != nil {
+		&u.CreatedAt, &u.UpdatedAt, &u.SecurityVersion); err != nil {
 		return nil, err
 	}
 	u.Role = models.Role(role)

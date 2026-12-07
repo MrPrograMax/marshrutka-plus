@@ -40,7 +40,7 @@ const (
 //	новая → подтверждена → выполнена | отказ «нет мест» | неявка
 //
 // Отказы и неявки — терминальные, но фиксируются всегда:
-// спрос = принятые + отказанные, восстановить задним числом нельзя.
+// спрос = принятые + отказанные. Ручное исправление выполняется отдельно с историей.
 var allowedTransitions = map[BookingStatus][]BookingStatus{
 	StatusNew:            {StatusConfirmed, StatusRejectedNoSeat},
 	StatusConfirmed:      {StatusCompleted, StatusNoShow},
@@ -64,21 +64,45 @@ func (s BookingStatus) NextStatuses() []BookingStatus {
 	return allowedTransitions[s]
 }
 
+// Valid сообщает, существует ли статус заявки.
+func (s BookingStatus) Valid() bool {
+	_, ok := allowedTransitions[s]
+	return ok
+}
+
+// OccupiesSeats считает резерв и фактически выполненные места в одной подаче.
+// Неявки и отказы освобождают места, не удаляя назначение из истории.
+func (s BookingStatus) OccupiesSeats() bool {
+	return s == StatusNew || s == StatusConfirmed || s == StatusCompleted
+}
+
+// BookingStatusCorrection — ручное исправление статуса с автором и причиной.
+type BookingStatusCorrection struct {
+	From, To      BookingStatus
+	Actor, Reason string
+	CreatedAt     time.Time
+}
+
 // Booking — заявка (бронь).
 type Booking struct {
-	ID          int64
-	FlightID    int64
-	Seats       int
-	Phone       string // ПД: только в БД, не в логи
-	DropoffAddr string // ПД: только в БД, не в логи
-	Region      Region
-	Channel     Channel
-	Status      BookingStatus
-	AcceptedBy  string     // кто принял заявку (оператор)
-	DispatchID  *int64     // подача, в которую распределена заявка; nil, пока не распределена
-	BoardedAt   *time.Time // отметка «посадил» (водитель); nil, пока не сел в машину
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	Direction     FlightDirection // направление авиарейса, читается из flights
+	PickupAt      *time.Time      // время забора от адреса, назначает оператор
+	RoutePosition int             // ручной порядок остановок, 0 — порядок по району/времени
+	RequestKey    string          // ключ формы для защиты от повторного создания; пустой у внутренних операций
+	ID            int64
+	FlightID      int64
+	Seats         int
+	CustomerName  string // имя контактного человека; ПД: только в БД, не в логи
+	Phone         string // ПД: только в БД, не в логи
+	DropoffAddr   string // ПД: только в БД, не в логи
+	Region        Region
+	Channel       Channel
+	Status        BookingStatus
+	AcceptedBy    string     // кто принял заявку (оператор)
+	DispatchID    *int64     // подача, в которую распределена заявка; nil, пока не распределена
+	BoardedAt     *time.Time // отметка «посадил» (водитель); nil, пока не сел в машину
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // FlightStatus — статус прилёта/подачи рейса.
@@ -91,9 +115,21 @@ const (
 	FlightCancelled FlightStatus = "cancelled"
 )
 
+// FlightDirection — прилёт в Норильск либо вылет из Норильска.
+type FlightDirection string
+
+const (
+	Arrival   FlightDirection = "arrival"
+	Departure FlightDirection = "departure"
+)
+
+// ToAirport сообщает, что пассажиров собирают в городе к вылету.
+func (d FlightDirection) ToAirport() bool { return d == Departure }
+
 // Flight — рейс: план прилёта из расписания и факт с табло.
 // Назначение машин — в подачах (dispatches), не здесь: один прилёт обслуживают несколько машин.
 type Flight struct {
+	Direction   FlightDirection
 	ID          int64
 	YandexUID   *string    // thread.uid из Яндекс Расписаний; nil, если рейс не сверялся
 	Airline     string     // нормализованный код перевозчика (IATA)
@@ -109,13 +145,14 @@ type Flight struct {
 
 // Vehicle — машина парка.
 type Vehicle struct {
-	ID        int64
-	Plate     string // гос-номер
-	Name      string // марка/модель
-	Capacity  int    // вместимость, мест
-	Active    bool
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	DefaultDriverID *int64 // водитель для автоподбора, nil — только ручное назначение
+	ID              int64
+	Plate           string // гос-номер
+	Name            string // марка/модель
+	Capacity        int    // вместимость, мест
+	Active          bool
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 // Driver — водитель.
@@ -169,14 +206,17 @@ func (s DispatchStatus) NextStatuses() []DispatchStatus {
 
 // Dispatch — подача: машина и водитель на рейс. Один прилёт обслуживают несколько подач.
 type Dispatch struct {
-	ID           int64
-	FlightID     int64
-	VehicleID    int64
-	DriverID     int64
-	Status       DispatchStatus
-	DispatchedAt *time.Time // машина подъехала → каскад «подана»; nil, пока не подана
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	StartsAt, EndsAt *time.Time // интервал занятости с учётом подъезда и запаса
+	AutoRegion       Region     // район, для которого автоматически подобрана машина
+	ID               int64
+	Capacity         int // текущая вместимость машины; после закрытия — зафиксированная
+	FlightID         int64
+	VehicleID        int64
+	DriverID         int64
+	Status           DispatchStatus
+	DispatchedAt     *time.Time // машина подъехала → каскад «подана»; nil, пока не подана
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // Role — роль сотрудника (решение №18). Пассажир — не аккаунт, роли здесь нет.
@@ -191,14 +231,15 @@ const (
 
 // User — учётная запись сотрудника. Пароль хранится только хэшем.
 type User struct {
-	ID           int64
-	Login        string
-	PasswordHash string // bcrypt-хэш; не логировать и не отдавать в шаблоны
-	Role         Role
-	Name         string
-	Active       bool
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	SecurityVersion int64 // меняется при смене пароля, роли или доступа; отзывает старые сессии
+	ID              int64
+	Login           string
+	PasswordHash    string // bcrypt-хэш; не логировать и не отдавать в шаблоны
+	Role            Role
+	Name            string
+	Active          bool
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 // NotificationChannel — канал доставки уведомления «подана» (решение №3).
