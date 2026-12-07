@@ -1,0 +1,25 @@
+[Unit]
+Description=Verified encrypted offsite backup of Marshrutka Plus
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/marshrutka-plus/current
+EnvironmentFile=/etc/marshrutka-plus/pilot.env
+EnvironmentFile=/etc/marshrutka-plus/backup.env
+ExecStart=/usr/bin/python3 /opt/marshrutka-plus/current/deploy/pilot/backup.py backup
+UMask=0077
+TimeoutStartSec=30min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/backups/marshrutka-plus
+RuntimeDirectory=marshrutka-plus-backup
+RuntimeDirectoryMode=0700
+CacheDirectory=marshrutka-plus
+CacheDirectoryMode=0700
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

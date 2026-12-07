@@ -1,0 +1,23 @@
+[Unit]
+Description=Marshrutka Plus pilot runtime
+Requires=docker.service marshrutka-docker-firewall.service
+After=docker.service marshrutka-docker-firewall.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/marshrutka-plus/deployed.sha
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/marshrutka-plus/current
+EnvironmentFile=/etc/marshrutka-plus/pilot.env
+UMask=0077
+ExecStartPre=/usr/bin/python3 /opt/marshrutka-plus/current/deploy/pilot/control.py validate
+ExecStartPre=/usr/bin/docker compose --project-name marshrutka-pilot --env-file /etc/marshrutka-plus/pilot.env -f /opt/marshrutka-plus/current/deploy/pilot/compose.yaml up -d --no-build --pull never --wait --wait-timeout 120 db
+ExecStartPre=/usr/bin/python3 /opt/marshrutka-plus/current/deploy/pilot/control.py validate --for-start
+ExecStart=/usr/bin/docker compose --project-name marshrutka-pilot --env-file /etc/marshrutka-plus/pilot.env -f /opt/marshrutka-plus/current/deploy/pilot/compose.yaml up -d --no-build --pull never --wait --wait-timeout 120 db app caddy
+ExecStop=/usr/bin/docker compose --project-name marshrutka-pilot --env-file /etc/marshrutka-plus/pilot.env -f /opt/marshrutka-plus/current/deploy/pilot/compose.yaml stop --timeout 60 caddy app db
+TimeoutStartSec=300
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Limit Docker published ingress to public HTTP and HTTPS
+Requires=docker.service
+After=docker.service network-online.target ufw.service
+Before=marshrutka-plus.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/marshrutka-docker-firewall
+
+[Install]
+WantedBy=docker.service multi-user.target
