@@ -61,10 +61,13 @@ if app["environment"]["APP_SECURE_COOKIES"] != "true" or app["environment"]["APP
     raise SystemExit("secure cookies and disabled notifications are required")
 if app["deploy"]["replicas"] != 1:
     raise SystemExit("the pilot requires one application replica")
+for name in ("app", "caddy"):
+    if services[name].get("restart") != "on-failure":
+        raise SystemExit(f"{name} must wait for systemd gates after Docker daemon restart")
 ports = {(str(port["published"]), int(port["target"])) for port in services["caddy"]["ports"]}
 if ports != {("80", 80), ("443", 443)}:
     raise SystemExit("only Caddy HTTP/HTTPS ports may be published")
-print("Compose topology, one replica and secure runtime configuration: passed")
+print("Compose topology, one replica, boot restart gates and secure runtime configuration: passed")
 PY
 
 # No application or database starts before this build completes.

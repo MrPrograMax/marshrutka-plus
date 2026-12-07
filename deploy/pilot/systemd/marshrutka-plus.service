@@ -1,13 +1,18 @@
 [Unit]
 Description=Marshrutka Plus pilot runtime
 Requires=docker.service marshrutka-docker-firewall.service
+PartOf=docker.service
 After=docker.service marshrutka-docker-firewall.service network-online.target
 Wants=network-online.target
 ConditionPathExists=/etc/marshrutka-plus/deployed.sha
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+Restart=on-failure
+RestartSec=30s
 WorkingDirectory=/opt/marshrutka-plus/current
 EnvironmentFile=/etc/marshrutka-plus/pilot.env
 UMask=0077
