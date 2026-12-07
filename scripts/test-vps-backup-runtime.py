@@ -157,26 +157,35 @@ def main():
         if not probe_fingerprint.startswith("1|"):
             raise RuntimeError("Backup fingerprints did not use the exported transaction snapshot.")
         success = json.loads((manager.directory / "last-success.json").read_text())
-        saved = state / "saved-original-pair"
-        saved.mkdir(mode=0o700)
-        for path in (archive, archive.with_suffix(".json")):
-            path.replace(saved / path.name)
-        with contextlib.redirect_stdout(io.StringIO()):
-            manager.fetch(success["offsite_snapshot"], archive.name)
-        if backup.digest(archive) != original_digest:
-            raise RuntimeError("Encrypted repository download changed the archive.")
-        report = manager.restore(archive.name)
-        restored = report["database"]
-        restored_rows = manager.sql("SELECT id FROM public.backup_snapshot_probe ORDER BY id;", restored)
-        if restored_rows != "1":
-            raise RuntimeError("Restored data differs from the exported pre-write snapshot.")
-        if manager.sql("SELECT count(*) FROM public.backup_snapshot_probe;") != "2":
-            raise RuntimeError("Restoration modified the working source database.")
-        manager.run(manager.pg("dropdb", restored, database="postgres"))
+        original_manifest_digest = backup.digest(archive.with_suffix(".json"))
+        recovery = LocalEncryptedTestBackup(release, env_file, state / "recovery-copies", args.project_name, test_state=state)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                recovery.fetch(success["offsite_snapshot"], archive.name, source_directory=manager.directory)
+            recovered_archive = recovery.directory / archive.name
+            if backup.digest(recovered_archive) != original_digest:
+                raise RuntimeError("Encrypted repository download into the recovery directory changed the archive.")
+            if backup.digest(recovered_archive.with_suffix(".json")) != original_manifest_digest:
+                raise RuntimeError("Encrypted repository download changed the recovery manifest.")
+            if backup.digest(archive) != original_digest or backup.digest(archive.with_suffix(".json")) != original_manifest_digest:
+                raise RuntimeError("Recovery download modified the original local pair.")
+            report = recovery.restore(recovered_archive.name)
+            restored = report["database"]
+            restored_rows = recovery.sql("SELECT id FROM public.backup_snapshot_probe ORDER BY id;", restored)
+            if restored_rows != "1":
+                raise RuntimeError("Restored data differs from the exported pre-write snapshot.")
+            if manager.sql("SELECT count(*) FROM public.backup_snapshot_probe;") != "2":
+                raise RuntimeError("Restoration modified the working source database.")
+            if backup.digest(archive) != original_digest or backup.digest(archive.with_suffix(".json")) != original_manifest_digest:
+                raise RuntimeError("Restoration modified the original local pair.")
+            manager.run(manager.pg("dropdb", restored, database="postgres"))
+        finally:
+            recovery.lock.close()
         manager.sql("DROP TABLE public.backup_snapshot_probe;")
         print("Real PostgreSQL 16 exported snapshot, concurrent write, dump, table fingerprints and restore: passed")
         print("Restored application /healthz and unchanged source database: passed")
         print("LOCAL encrypted Restic, wrong-key rejection, pair download and integrity: passed")
+        print("Different recovery directory fetch/restore with preserved original pair: passed")
         print("This isolated local repository does NOT verify independent offsite storage or public HTTPS.")
     finally:
         manager.lock.close()

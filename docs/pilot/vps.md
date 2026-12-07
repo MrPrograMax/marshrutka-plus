@@ -327,13 +327,17 @@ read -r -p 'Restic snapshot ID: ' backup_snapshot
 read -r -p 'Имя архива .dump: ' backup_archive
 recovery_directory="/var/backups/marshrutka-plus-recovery/$(date -u +%Y%m%dT%H%M%SZ)"
 sudo install -d -m 0700 -o root -g root "$recovery_directory"
-vps_backup --backup-dir "$recovery_directory" fetch "$backup_snapshot" "$backup_archive"
+vps_backup --backup-dir "$recovery_directory" fetch --source-dir /var/backups/marshrutka-plus "$backup_snapshot" "$backup_archive"
 vps_backup --backup-dir "$recovery_directory" restore "$backup_archive"
 ```
 
 `fetch` извлекает оба файла из независимого зашифрованного snapshot, не заменяя
 существующие локальные файлы. Для настоящей проверки выгрузки используйте
-отдельный закрытый recovery-каталог через `--backup-dir`. `restore` проверяет
+отдельный закрытый recovery-каталог через `--backup-dir`. `fetch --source-dir`
+указывает исходный каталог внутри
+Restic snapshot; если копии создавались в другом каталоге, укажите его. Без этого
+аргумента исходным считается сам `--backup-dir` для совместимости прежних команд.
+`restore` проверяет
 SHA256 и создаёт только новую `vps_restore_*`, затем сверяет таблицы, миграции,
 инварианты и `/healthz` одноразового приложения без опубликованного порта.
 Отчёт сохраняется рядом с копиями. При неуспехе рабочая БД не меняется,

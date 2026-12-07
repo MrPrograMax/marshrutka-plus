@@ -298,10 +298,14 @@ class Backup:
             raise RuntimeError("Копия находится вне разрешённого каталога.")
         return candidate
 
-    def fetch(self, snapshot_id, filename):
+    def fetch(self, snapshot_id, filename, source_directory=None):
         if not RESTIC_ID.fullmatch(snapshot_id):
             raise RuntimeError("Некорректный ID снимка Restic.")
         archive = self.archive_path(filename)
+        source = Path(source_directory) if source_directory is not None else self.directory
+        if (not source.is_absolute() or str(source) != os.path.normpath(str(source))
+                or any(character in str(source) for character in ("\x00", "\r", "\n"))):
+            raise RuntimeError("Исходный каталог внутри снимка должен быть абсолютным нормальным путём.")
         if archive.exists() or archive.with_suffix(".json").exists():
             raise RuntimeError("Локальные файлы с таким именем уже существуют; они не перезаписаны.")
         temporary = []
@@ -310,7 +314,7 @@ class Backup:
                 part = path.with_suffix(path.suffix + ".partial")
                 temporary.append(part)
                 with part.open("xb") as stream:
-                    self.restic("dump", snapshot_id, str(path), stdout=stream)
+                    self.restic("dump", snapshot_id, str(source / path.name), stdout=stream)
             metadata = json.loads(temporary[1].read_text())
             self.verify_metadata(temporary[0], metadata)
             for part, path in zip(temporary, (archive, archive.with_suffix(".json"))):
@@ -409,6 +413,7 @@ def main():
         commands.add_parser(name)
     commands.add_parser("restore").add_argument("archive")
     fetch = commands.add_parser("fetch")
+    fetch.add_argument("--source-dir", help="исходный абсолютный каталог внутри снимка Restic; по умолчанию --backup-dir")
     fetch.add_argument("snapshot_id")
     fetch.add_argument("archive_name")
     commands.add_parser("retention").add_argument("--accept-prune", action="store_true")
@@ -419,7 +424,7 @@ def main():
     elif args.command == "restore":
         backup.restore(args.archive)
     elif args.command == "fetch":
-        backup.fetch(args.snapshot_id, args.archive_name)
+        backup.fetch(args.snapshot_id, args.archive_name, args.source_dir)
     elif args.command == "offsite-check":
         backup.offsite_check()
     elif args.command == "retention":

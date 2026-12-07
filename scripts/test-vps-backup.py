@@ -144,6 +144,106 @@ class BackupTests(unittest.TestCase):
                 self.manager.fetch("a" * 64, NAME)
             restic.assert_not_called()
 
+    def test_fetch_into_new_recovery_directory_preserves_source_pair(self):
+        source, metadata = self.pair()
+        original_dump = source.read_bytes()
+        original_manifest = source.with_suffix(".json").read_bytes()
+        recovery = self.manager_with_mode(None)
+        destination = recovery.directory / NAME
+        calls = []
+
+        def remote_dump(command, snapshot, path, *, stdout):
+            self.assertEqual(command, "dump")
+            self.assertEqual(snapshot, "a" * 64)
+            calls.append(path)
+            content = {str(source): original_dump, str(source.with_suffix(".json")): original_manifest}
+            stdout.write(content[path])
+            return b""
+
+        with mock.patch.object(recovery, "restic", side_effect=remote_dump), contextlib.redirect_stdout(io.StringIO()):
+            recovery.fetch("a" * 64, str(destination), source_directory=self.manager.directory)
+        self.assertEqual(calls, [str(source), str(source.with_suffix(".json"))])
+        self.assertEqual(destination.read_bytes(), original_dump)
+        self.assertEqual(json.loads(destination.with_suffix(".json").read_text()), metadata)
+        self.assertEqual(backup.digest(destination), metadata["sha256"])
+        self.assertEqual(source.read_bytes(), original_dump)
+        self.assertEqual(source.with_suffix(".json").read_bytes(), original_manifest)
+        self.assertFalse(list(recovery.directory.glob("*.partial")))
+
+    def test_fetch_source_is_a_snapshot_path_not_an_existing_host_directory(self):
+        source, metadata = self.pair()
+        recovery = self.manager_with_mode(None)
+        snapshot_directory = self.root / "lost-host-directory"
+        self.assertFalse(snapshot_directory.exists())
+        calls = []
+
+        def remote_dump(command, snapshot, path, *, stdout):
+            calls.append(path)
+            stdout.write(source.read_bytes() if path.endswith(".dump") else json.dumps(metadata).encode())
+            return b""
+
+        with mock.patch.object(recovery, "restic", side_effect=remote_dump), contextlib.redirect_stdout(io.StringIO()):
+            recovery.fetch("a" * 64, NAME, source_directory=str(snapshot_directory))
+        self.assertEqual(calls, [str(snapshot_directory / NAME), str((snapshot_directory / NAME).with_suffix(".json"))])
+        self.assertEqual(backup.digest(recovery.directory / NAME), metadata["sha256"])
+        self.assertFalse(snapshot_directory.exists())
+
+    def test_fetch_without_source_directory_preserves_legacy_snapshot_paths(self):
+        source, metadata = self.pair()
+        recovery = self.manager_with_mode(None)
+        calls = []
+
+        def remote_dump(command, snapshot, path, *, stdout):
+            calls.append(path)
+            stdout.write(source.read_bytes() if path.endswith(".dump") else json.dumps(metadata).encode())
+            return b""
+
+        with mock.patch.object(recovery, "restic", side_effect=remote_dump), contextlib.redirect_stdout(io.StringIO()):
+            recovery.fetch("a" * 64, NAME)
+        destination = recovery.directory / NAME
+        self.assertEqual(calls, [str(destination), str(destination.with_suffix(".json"))])
+
+    def test_fetch_rejects_invalid_source_or_destination_before_restic(self):
+        recovery = self.manager_with_mode(None)
+        invalid_sources = ("relative/copies", "/snapshots/../escape", "/snapshots\nsecret", "/snapshots\x00bad")
+        with mock.patch.object(recovery, "restic") as restic:
+            for source_directory in invalid_sources:
+                with self.subTest(source_directory=source_directory), self.assertRaises(RuntimeError):
+                    recovery.fetch("a" * 64, NAME, source_directory=source_directory)
+            for filename in ("../" + NAME, str(self.root / NAME), "invalid.dump"):
+                with self.subTest(filename=filename), self.assertRaises(RuntimeError):
+                    recovery.fetch("a" * 64, filename, source_directory=self.manager.directory)
+            with self.assertRaises(RuntimeError):
+                recovery.fetch("invalid-snapshot-id", NAME, source_directory=self.manager.directory)
+            restic.assert_not_called()
+        self.assertFalse(list(recovery.directory.glob("*.partial")))
+
+    def test_fetch_validates_pair_before_publishing_in_recovery_directory(self):
+        source, metadata = self.pair()
+        for defect in ("digest", "revision", "format", "tables"):
+            with self.subTest(defect=defect):
+                recovery = self.manager_with_mode(None)
+                damaged = json.loads(json.dumps(metadata))
+                if defect == "digest":
+                    damaged["sha256"] = "0" * 64
+                elif defect == "revision":
+                    damaged["release_manifest"]["revision"] = "e" * 40
+                elif defect == "format":
+                    damaged["format"] = 999
+                else:
+                    damaged["tables"] = {}
+
+                def remote_dump(command, snapshot, path, *, stdout):
+                    stdout.write(source.read_bytes() if path.endswith(".dump") else json.dumps(damaged).encode())
+                    return b""
+
+                with mock.patch.object(recovery, "restic", side_effect=remote_dump):
+                    with self.assertRaises(RuntimeError):
+                        recovery.fetch("a" * 64, NAME, source_directory=self.manager.directory)
+                self.assertFalse((recovery.directory / NAME).exists())
+                self.assertFalse((recovery.directory / NAME).with_suffix(".json").exists())
+                self.assertFalse(list(recovery.directory.glob("*.partial")))
+
     def test_failed_offsite_upload_does_not_report_success(self):
         observed = []
         snapshot_id = "00000003-0000001B-1"
